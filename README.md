@@ -1,6 +1,6 @@
 # Local Headless iOS Build (Mac-Free)
 
-Build an **unsigned** Groove `.ipa` on Windows 11 using WSL2, Docker, and a virtualized macOS guest. Output matches [`groovy/.github/workflows/build-ipa.yml`](../groovy/.github/workflows/build-ipa.yml). Re-sign and sideload with Sideloadly as you do today.
+Build an **unsigned** `.ipa` for your **Expo** app on Windows 11 using WSL2, Docker, and a virtualized macOS guest — no Mac hardware or paid Apple Developer account required for unsigned builds. Re-sign and sideload with tools like Sideloadly.
 
 ## Architecture
 
@@ -11,14 +11,15 @@ Windows 11
         │     └── macOS guest (SSH + VNC)
         │           └── xcodebuild + expo prebuild
         ├── VM disk: ~/.local/share/ipa_mf_ci_cd/vm-storage/mac_hdd_ng.img
-        ├── sync from /mnt/c/dev/groovy
-        └── artifacts/groove-unsigned-*.ipa
+        ├── sync from your Expo project (GROOVY_SOURCE_PATH)
+        └── artifacts/*-unsigned-*.ipa
 ```
 
 ## Prerequisites
 
 - Windows 11 with **Ubuntu WSL2** (not `docker-desktop` distro)
 - Docker Desktop with WSL integration enabled for Ubuntu
+- An **Expo** project with an iOS target (prebuild / native modules)
 - ~80 GB free space for VM disk + Xcode (grows during macOS install)
 - 16 GB RAM recommended (`OSX_RAM=4` for the guest by default)
 - Free Apple ID to download Xcode `.xip` (no paid developer account for unsigned builds)
@@ -109,18 +110,24 @@ Optional PATH:
 echo 'export PATH="/mnt/c/dev/ipa_mf_ci_cd/bin:$PATH"' >> ~/.bashrc
 ```
 
-### 3. Configure `.env`
+### 3. Configure `.env` for your app
 
-Copy `.env.example` → `.env` if needed. Key settings:
+Copy `.env.example` → `.env` and point it at **your Expo project**:
 
-| Variable | Default | Purpose |
+| Variable | Example | Purpose |
 |----------|---------|---------|
-| `GROOVY_SOURCE_PATH` | `/mnt/c/dev/groovy` | WSL path to Groove repo |
+| `GROOVY_SOURCE_PATH` | `/mnt/c/dev/my-app` | WSL path to your Expo app repo |
+| `GROOVY_WORKSPACE_PATH` | `workspace/my-app` | Local sync destination inside this repo |
+| `GUEST_BUILD_ROOT` | `/Users/user/builds/my-app` | Build directory on the macOS guest |
 | `OSX_STORAGE_PATH` | `~/.../vm-storage` | VM disk directory (**Linux path**, not `/mnt/c`) |
 | `OSX_RAM` | `4` | Guest RAM (GB) |
 | `OSX_CORES` | `2` | Guest CPU cores |
 | `OSX_SSH_WAIT_MINUTES` | `1440` | SSH wait timeout (24h) |
 | `XCODE_XIP_PATH` | _(empty)_ | Path to downloaded Xcode `.xip` |
+
+The default `.env.example` values target a sibling repo at `/mnt/c/dev/groovy` as a reference setup. Change them to match your project layout.
+
+> **Note:** The guest build script (`scripts/guest/build-groove.sh`) is still Groove-specific (scheme name, workspace path). For another app, copy and adapt that script or adjust `build-ios-local.sh` to invoke your own guest build script. Full parametrization is planned; for now, configure paths in `.env` and tailor the guest build step.
 
 ---
 
@@ -193,8 +200,8 @@ ls -lh ~/.local/share/ipa_mf_ci_cd/vm-storage/mac_hdd_ng.img
 | VM disk (`mac_hdd_ng.img`) | WSL Linux home: `~/.local/share/ipa_mf_ci_cd/vm-storage/` |
 | Windows path | `\\wsl.localhost\Ubuntu\home\<you>\.local\share\ipa_mf_ci_cd\vm-storage\` |
 | Physical drive | Inside Ubuntu's **ext4.vhdx** on your **Windows system drive (C:)** by default |
-| Groove source | `/mnt/c/dev/groovy` (synced each build) |
-| Build output | `artifacts/groove-unsigned-*.ipa` in this repo |
+| App source | `GROOVY_SOURCE_PATH` in `.env` (synced each build) |
+| Build output | `artifacts/` in this repo |
 
 The **~275 GB** in Disk Utility is the **virtual** size of the QEMU disk, not a separate Windows partition.
 
@@ -228,10 +235,10 @@ Or from Windows: `.\ipabox.ps1 build`
 
 This will:
 
-1. Sync `../groovy` → `workspace/groovy` (excludes `node_modules`, `ios/`, etc.)
+1. Sync your Expo project (`GROOVY_SOURCE_PATH`) → `GROOVY_WORKSPACE_PATH` (excludes `node_modules`, `ios/`, etc.)
 2. Upload sources to the macOS guest over SSH
 3. Run `npm ci`, tests, `expo prebuild`, `pod install`, unsigned `xcodebuild`
-4. Copy `artifacts/groove-unsigned-<timestamp>.ipa`
+4. Copy the IPA to `artifacts/` with a timestamped filename
 
 ---
 
@@ -249,7 +256,7 @@ This will:
 | `ipabox box logs [-f]` | Container logs |
 | `ipabox box diagnose` | Full diagnostic dump |
 | `ipabox provision` | Install Xcode toolchain on guest |
-| `ipabox build [--json]` | Build unsigned Groove IPA |
+| `ipabox build [--json]` | Build unsigned IPA from configured app |
 | `ipabox run` | Full pipeline: start → wait → provision → build |
 
 ---
@@ -282,4 +289,4 @@ Running macOS on non-Apple hardware violates Apple's EULA. This setup is for **p
 
 ## Future: signed ad-hoc builds
 
-`config/exportOptions.plist` is a template if you later add an Apple Developer account. The current pipeline mirrors CI with signing disabled.
+`config/exportOptions.plist` is a template if you later add an Apple Developer account. The current pipeline builds unsigned IPAs with signing disabled.
