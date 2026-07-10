@@ -1,0 +1,304 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ -z "${BASH_VERSION:-}" ]]; then
+  echo "ipabox requires bash" >&2
+  exit 1
+fi
+
+BIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${BIN_DIR}/.." && pwd)"
+SCRIPTS_DIR="${REPO_ROOT}/scripts"
+
+# shellcheck source=../common.sh
+source "${SCRIPTS_DIR}/common.sh"
+# shellcheck source=../ipabox/lib.sh
+source "${SCRIPTS_DIR}/ipabox/lib.sh"
+
+IPABOX_JSON=0
+IPABOX_QUIET=0
+IPABOX_WAIT_MINUTES="${OSX_SSH_WAIT_MINUTES:-1440}"
+
+usage() {
+  cat <<'EOF'
+ipabox — local macOS VM + unsigned iOS IPA builds (WSL/Docker)
+
+Usage:
+  ipabox <command> [options]
+
+Commands:
+  doctor                 Check host (Docker, KVM, deps, disk)
+  box start              Start the macOS VM container
+  box stop               Stop the VM container
+  box status             Live VM status (container, SSH, disk)
+  box wait [--minutes N] Block until guest SSH is ready
+  box reset              Stop VM and wipe persisted disk
+  box install            Show VNC macOS install steps (required once)
+  box logs [-f]          Show container logs (add -f to follow)
+  box diagnose           Full diagnostics dump
+  provision              Install Xcode toolchain on guest (needs XCODE_XIP_PATH)
+  build                  Sync Groove + build unsigned IPA
+  run                    box start → wait → provision → build
+
+Global options:
+  --json                 Machine-readable JSON output (for Cursor/agents)
+  --quiet                Less console output
+  -h, --help             Show help
+
+Examples:
+  ./bin/ipabox doctor
+  ./bin/ipabox box start
+  ./bin/ipabox box status --json
+  ./bin/ipabox run --json
+
+Windows:  .\ipabox.ps1 doctor
+Cursor:   see AGENTS.md
+EOF
+}
+
+log() {
+  if [[ "${IPABOX_QUIET}" -eq 0 ]] && ! ipabox_json_enabled; then
+    echo "$@"
+  fi
+}
+
+cmd_doctor() {
+  assert_user_wsl_distro
+  load_env
+
+  if ipabox_json_enabled; then
+    ipabox_doctor_json
+    return
+  fi
+
+  "${SCRIPTS_DIR}/check-host.sh"
+}
+
+cmd_box() {
+  local sub="${1:-}"
+  shift || true
+
+  assert_user_wsl_distro
+  load_env
+
+  case "${sub}" in
+    start)
+      ipabox_prepare_storage
+      if ipabox_container_running; then
+        log "Container already running."
+      else
+        log "Starting macOS VM..."
+        "${SCRIPTS_DIR}/check-host.sh"
+        ipabox_compose pull
+        ipabox_compose up -d
+        log "Container started."
+      fi
+      ;;
+    stop)
+      ipabox_compose down
+      log "Container stopped."
+      ;;
+    status)
+      if ipabox_json_enabled; then
+        ipabox_status_json
+      else
+        "${SCRIPTS_DIR}/vm-status.sh" || true
+      fi
+      ;;
+    wait)
+      local minutes="${IPABOX_WAIT_MINUTES}"
+      if [[ "${1:-}" == "--minutes" && -n "${2:-}" ]]; then
+        minutes="$2"
+      fi
+      local attempts=$((minutes * 6))
+      log "Waiting up to ${minutes} minutes for SSH..."
+      if wait_for_ssh "${attempts}"; then
+        if ipabox_json_enabled; then
+          ipabox_status_json
+        else
+          log "SSH is ready."
+        fi
+      else
+        ipabox_die 3 "SSH not available after ${minutes} minutes"
+      fi
+      ;;
+    reset)
+      ipabox_compose down || true
+      rm -f "${OSX_DISK_IMAGE}" "${OSX_STORAGE_PATH}/osx.env"
+      log "Reset complete: ${OSX_STORAGE_PATH}"
+      ;;
+    logs)
+      if [[ "${1:-}" == "-f" ]]; then
+        docker logs -f "${DOCKER_OSX_CONTAINER}"
+      else
+        docker logs --tail 80 "${DOCKER_OSX_CONTAINER}" 2>&1
+      fi
+      ;;
+    diagnose)
+      if ipabox_json_enabled; then
+        ipabox_status_json
+      else
+        "${SCRIPTS_DIR}/diagnose-vm.sh"
+      fi
+      ;;
+    install)
+      cat <<'EOF'
+macOS first-boot install (required once)
+
+Wait 1-2 minutes after `ipabox box start` before VNC.
+
+The VM disk stays ~196KB until YOU complete the installer in VNC.
+
+1. TigerVNC (free): https://github.com/TigerVNC/tigervnc/releases
+   Or WSL:  sudo apt install tigervnc-viewer
+            vncviewer -SecurityTypes None 127.0.0.1:5999
+
+2. Connect to: 127.0.0.1:5999  (no password)
+   If "connection dropped": wait 30s and retry — QEMU may still be booting.
+
+3. At OpenCore: boot "macOS Base System" / Install (press Enter)
+4. Open Disk Utility
+5. Erase the LARGEST disk (~80GB) as APFS (NOT small EFI disks)
+6. Quit Disk Utility → Reinstall macOS → select that disk
+7. Complete setup; enable Remote Login in Sharing settings
+
+Then: ./bin/ipabox box wait
+EOF
+      ;;
+    *)
+      echo "Usage: ipabox box <start|stop|status|wait|reset|logs|diagnose|install>" >&2
+      exit 1
+      ;;
+  esac
+}
+
+cmd_provision() {
+  assert_user_wsl_distro
+  load_env
+
+  if ! ipabox_ssh_ready; then
+    ipabox_die 3 "Guest SSH not ready. Run: ipabox box wait"
+  fi
+
+  if ipabox_toolchain_ready; then
+    log "Toolchain already provisioned."
+    ipabox_json_enabled && ipabox_result_json true "" "already provisioned"
+    return
+  fi
+
+  if [[ -z "${XCODE_XIP_PATH:-}" ]]; then
+    ipabox_die 2 "Set XCODE_XIP_PATH in .env before provisioning"
+  fi
+
+  "${SCRIPTS_DIR}/provision-guest.sh"
+  ipabox_json_enabled && ipabox_result_json true "" "provisioned"
+}
+
+cmd_build() {
+  assert_user_wsl_distro
+  load_env
+
+  if ! ipabox_container_running; then
+    ipabox_die 3 "VM not running. Run: ipabox box start"
+  fi
+
+  if ! ipabox_ssh_ready; then
+    ipabox_die 3 "Guest SSH not ready. Run: ipabox box wait"
+  fi
+
+  if ! ipabox_toolchain_ready; then
+    ipabox_die 3 "Toolchain not ready. Run: ipabox provision"
+  fi
+
+  set +e
+  "${SCRIPTS_DIR}/build-ios-local.sh"
+  local rc=$?
+  set -e
+
+  local latest="${REPO_ROOT}/artifacts/groove-unsigned-latest.ipa"
+  if [[ "${rc}" -eq 0 && -f "${latest}" ]]; then
+    ipabox_json_enabled && ipabox_result_json true "${latest}" "build complete"
+    exit 0
+  fi
+
+  ipabox_die 4 "Build failed"
+}
+
+cmd_run() {
+  local saved_json="${IPABOX_JSON}"
+  IPABOX_JSON=0
+  cmd_box start
+  cmd_box wait --minutes "${IPABOX_WAIT_MINUTES}"
+  IPABOX_JSON="${saved_json}"
+
+  if ! ipabox_toolchain_ready; then
+    IPABOX_JSON=0
+    cmd_provision
+    IPABOX_JSON="${saved_json}"
+  fi
+
+  cmd_build
+}
+
+main() {
+  local -a args=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --json)
+        IPABOX_JSON=1
+        shift
+        ;;
+      --quiet)
+        IPABOX_QUIET=1
+        shift
+        ;;
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      *)
+        args+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  if [[ ${#args[@]} -eq 0 ]]; then
+    usage
+    exit 0
+  fi
+
+  local cmd="${args[0]}"
+  local -a rest=()
+  if [[ ${#args[@]} -gt 1 ]]; then
+    rest=("${args[@]:1}")
+  fi
+
+  case "${cmd}" in
+    doctor)
+      cmd_doctor
+      ;;
+    box)
+      cmd_box "${rest[@]}"
+      ;;
+    provision)
+      cmd_provision
+      ;;
+    build)
+      cmd_build
+      ;;
+    run)
+      cmd_run
+      ;;
+    help)
+      usage
+      ;;
+    *)
+      echo "Unknown command: ${cmd}" >&2
+      usage >&2
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"

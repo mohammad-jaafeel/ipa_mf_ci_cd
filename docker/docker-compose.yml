@@ -1,0 +1,30 @@
+services:
+  docker-osx:
+    # Tag :auto was removed from Docker Hub (2025+). Use :latest with GENERATE_UNIQUE.
+    image: sickcodes/docker-osx:latest
+    container_name: docker-osx-groove
+    privileged: true
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "${OSX_SSH_PORT:-50922}:10022"
+      # VNC display :99 = port 5999 (5900 is used internally by QEMU slirp hostfwd)
+      - "5999:5999"
+    environment:
+      GENERATE_UNIQUE: "true"
+      SHORTNAME: "${OSX_SHORTNAME:-sonoma}"
+      MASTER_PLIST_URL: "${OSX_MASTER_PLIST_URL:-https://raw.githubusercontent.com/sickcodes/osx-serial-generator/master/config-custom-sonoma.plist}"
+      RAM: "${OSX_RAM:-4}"
+      CORES: "${OSX_CORES:-2}"
+      CPU: "Haswell-noTSX"
+      CPUID_FLAGS: "kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on"
+      # Persist VM disk to the bind-mounted /image directory (default is ephemeral inside container).
+      IMAGE_PATH: /image
+      # VNC on 5999 — do NOT use 5900 (conflicts with QEMU hostfwd=tcp::5900-:5900)
+      EXTRA: "-display none -vnc 0.0.0.0:99"
+    volumes:
+      # /image must be the qcow2 file, not a directory (docker-osx convention).
+      - "${OSX_DISK_IMAGE:-${OSX_STORAGE_PATH}/mac_hdd_ng.img}:/image"
+      - "${OSX_STORAGE_PATH}/osx.env:/env"
+    # Restart if QEMU exits (e.g. laptop sleep). Disk now persists on /image.
+    restart: unless-stopped

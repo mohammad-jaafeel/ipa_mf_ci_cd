@@ -1,0 +1,16 @@
+# Local synced app source
+workspace/groovy/
+
+# macOS VM disk image and container state
+docker/storage/
+
+# Build outputs
+artifacts/
+*.ipa
+
+# Environment overrides (may contain passwords)
+.env
+
+# macOS / editor noise
+.DS_Store
+*.swp
