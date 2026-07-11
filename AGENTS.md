@@ -1,11 +1,15 @@
-# ipabox — Cursor / agent integration
+# Local Build Box — Cursor / agent integration
 
-Local headless macOS VM + unsigned Groove IPA builds. Run from **Ubuntu WSL**, not `docker-desktop`.
+Local headless macOS VM + unsigned iOS IPA builds. Run from **Ubuntu WSL**, not `docker-desktop`.
+
+**Status:** Pipeline verified Jul 2026 — Groove (Expo SDK 54) → `artifacts/groove-unsigned-latest.ipa`. One-time setup: VM + `provision` + iOS platform. Repeat: `box start` → `box wait` → `build`.
+
+**Repo:** `local-build-box` (`c:\dev\local-build-box`). **CLI:** `ipabox`.
 
 ## Quick commands
 
 ```bash
-cd /mnt/c/dev/ipa_mf_ci_cd
+cd /mnt/c/dev/local-build-box
 ./bin/ipabox doctor
 ./bin/ipabox box start
 ./bin/ipabox box status --json
@@ -51,7 +55,7 @@ Use `--json` on status/build for machine-readable output:
 2. `ipabox box start` — ensure VM running
 3. `ipabox box wait` — block until SSH (long on first boot without KVM)
 4. `ipabox provision` — once; requires `XCODE_XIP_PATH` in `.env`
-5. `ipabox build --json` — sync `../groovy`, build unsigned IPA
+5. `ipabox build --json` — sync app source, build unsigned IPA
 6. On failure: `ipabox box diagnose` and `ipabox box logs`
 
 Full unattended pipeline: `ipabox run --json` (fails fast if `XCODE_XIP_PATH` unset).
@@ -60,9 +64,10 @@ Full unattended pipeline: `ipabox run --json` (fails fast if `XCODE_XIP_PATH` un
 
 Repo `.env` (see `.env.example`):
 
-- `GROOVY_SOURCE_PATH` — WSL path to Expo app
+- `GROOVY_SOURCE_PATH` — WSL path to Expo app (will become `APP_SOURCE_PATH` in M1)
 - `XCODE_XIP_PATH` — Xcode `.xip` for guest provisioning
 - `OSX_STORAGE_PATH` — Linux-native VM disk directory
+- `DOCKER_OSX_CONTAINER` — legacy installs may use `docker-osx-groove`
 - `OSX_SSH_WAIT_MINUTES` — default 1440 (24h)
 
 ## Notes
@@ -70,3 +75,5 @@ Repo `.env` (see `.env.example`):
 - First macOS boot without KVM can take many hours.
 - VM disk must grow under `OSX_STORAGE_PATH/mac_hdd_ng.img`.
 - VNC optional: `localhost:5999` (free viewer: [TigerVNC](https://github.com/TigerVNC/tigervnc/releases))
+- **Groove Cursor agent** reads [`../groovy/AGENTS.md`](../groovy/AGENTS.md) §6.1 and skill `groove-build-ipa-local`.
+- **Roadmap:** [`docs/DEV-AGENT-HANDOFF.md`](docs/DEV-AGENT-HANDOFF.md)

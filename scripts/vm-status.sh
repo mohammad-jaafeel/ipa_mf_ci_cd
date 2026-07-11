@@ -38,4 +38,4 @@ fi
 
 echo ""
 echo "View macOS screen: VNC -> localhost:5999"
-echo "Watch logs (may look stuck after ALSA lines): docker logs --tail 20 docker-osx-groove"
+echo "Watch logs (may look stuck after ALSA lines): docker logs --tail 20 ${DOCKER_OSX_CONTAINER:-docker-osx-local-build-box}"

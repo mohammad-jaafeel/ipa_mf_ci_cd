@@ -32,7 +32,7 @@ ipabox_ssh_ready() {
 }
 
 ipabox_toolchain_ready() {
-  ipabox_ssh_ready && ssh_guest "test -f /Users/user/.groove-toolchain-ready"
+  ipabox_ssh_ready && ssh_guest "test -f '${GUEST_TOOLCHAIN_MARKER}' -o -f '${GUEST_HOME}/.groove-toolchain-ready' -o -f '${GUEST_HOME}/.ipabox-toolchain-ready' && xcodebuild -version >/dev/null 2>&1"
 }
 
 ipabox_disk_bytes() {

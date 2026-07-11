@@ -20,7 +20,7 @@ That environment cannot run this build system. Use your Ubuntu (or Debian) WSL d
   exit
   wsl -l -v
   wsl -d Ubuntu
-  cd /mnt/c/dev/ipa_mf_ci_cd
+  cd /mnt/c/dev/local-build-box
   bash ./scripts/setup-host.sh
 
 If Ubuntu is not listed, install it from PowerShell:
@@ -28,6 +28,37 @@ If Ubuntu is not listed, install it from PowerShell:
 EOF
     exit 1
   fi
+}
+
+resolve_storage_path() {
+  local new_path="${HOME}/.local/share/local-build-box/vm-storage"
+  local old_path="${HOME}/.local/share/ipa_mf_ci_cd/vm-storage"
+
+  if [[ -n "${OSX_STORAGE_PATH:-}" ]]; then
+    echo "${OSX_STORAGE_PATH}"
+    return
+  fi
+
+  if [[ -f "${old_path}/mac_hdd_ng.img" ]]; then
+    echo "${old_path}"
+    return
+  fi
+
+  echo "${new_path}"
+}
+
+resolve_docker_container() {
+  if [[ -n "${DOCKER_OSX_CONTAINER:-}" ]]; then
+    echo "${DOCKER_OSX_CONTAINER}"
+    return
+  fi
+
+  if docker ps -a --format '{{.Names}}' 2>/dev/null | grep -q '^docker-osx-groove$'; then
+    echo "docker-osx-groove"
+    return
+  fi
+
+  echo "docker-osx-local-build-box"
 }
 
 load_env() {
@@ -48,10 +79,13 @@ load_env() {
   OSX_SSH_PASS="${OSX_SSH_PASS:-alpine}"
   OSX_RAM="${OSX_RAM:-4}"
   OSX_CORES="${OSX_CORES:-2}"
-  OSX_STORAGE_PATH="${OSX_STORAGE_PATH:-${HOME}/.local/share/ipa_mf_ci_cd/vm-storage}"
+  OSX_STORAGE_PATH="$(resolve_storage_path)"
   OSX_DISK_IMAGE="${OSX_DISK_IMAGE:-${OSX_STORAGE_PATH}/mac_hdd_ng.img}"
-  GUEST_BUILD_ROOT="${GUEST_BUILD_ROOT:-/Users/user/builds/groove}"
-  DOCKER_OSX_CONTAINER="${DOCKER_OSX_CONTAINER:-docker-osx-groove}"
+  GUEST_HOME="/Users/${OSX_SSH_USER}"
+  GUEST_BUILD_ROOT="${GUEST_BUILD_ROOT:-${GUEST_HOME}/builds/groove}"
+  GUEST_TOOLCHAIN_MARKER="${GUEST_TOOLCHAIN_MARKER:-${GUEST_HOME}/.groove-toolchain-ready}"
+  DOCKER_OSX_CONTAINER="$(resolve_docker_container)"
+  COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-local-build-box}"
 }
 
 wsl_repo_path() {
@@ -100,6 +134,17 @@ scp_to_guest() {
     -P "${OSX_SSH_PORT}" \
     -r "${src}" \
     "${OSX_SSH_USER}@${OSX_SSH_HOST}:${dest}"
+}
+
+# Copy a shell script to the guest with LF line endings (Windows CRLF breaks bash).
+scp_guest_script() {
+  local src="$1"
+  local dest="$2"
+  local tmp
+  tmp="$(mktemp)"
+  sed 's/\r$//' "${src}" > "${tmp}"
+  scp_to_guest "${tmp}" "${dest}"
+  rm -f "${tmp}"
 }
 
 wait_for_ssh() {

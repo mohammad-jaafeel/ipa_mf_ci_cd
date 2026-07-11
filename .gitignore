@@ -1,5 +1,5 @@
 # Local synced app source
-workspace/groovy/
+workspace/
 
 # macOS VM disk image and container state
 docker/storage/
@@ -8,9 +8,24 @@ docker/storage/
 artifacts/
 *.ipa
 
-# Environment overrides (may contain passwords)
+# Environment overrides (passwords, SSH creds, Xcode paths)
 .env
+.env.local
+.env.*.local
+
+# Xcode installers (large; never commit)
+*.xip
+
+# Guest env bind-mount (may contain secrets)
+**/osx.env
+
+# VM storage if copied locally by mistake
+vm-storage/
 
 # macOS / editor noise
 .DS_Store
 *.swp
+Thumbs.db
+
+# Logs from platform downloads (if synced from guest)
+ios-platform-download.log

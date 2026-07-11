@@ -15,8 +15,8 @@ else
   wait_for_ssh 30
 fi
 
-if ! ssh_guest "test -f /Users/user/.groove-toolchain-ready"; then
-  echo "Guest toolchain not provisioned yet."
+if ! ssh_guest "test -f '${GUEST_TOOLCHAIN_MARKER}' && xcodebuild -version >/dev/null 2>&1"; then
+  echo "Guest toolchain not provisioned yet (or Xcode missing)."
   "${SCRIPT_DIR}/provision-guest.sh"
 fi
 
@@ -27,6 +27,8 @@ ARTIFACTS_DIR="${REPO_ROOT}/artifacts"
 mkdir -p "${ARTIFACTS_DIR}"
 
 echo "=== Uploading project to macOS guest ==="
+ssh_guest "chmod -R u+w '${GUEST_BUILD_ROOT}' 2>/dev/null || true"
+ssh_guest "rm -rf '${GUEST_BUILD_ROOT}' 2>/dev/null || sudo rm -rf '${GUEST_BUILD_ROOT}'"
 ssh_guest "mkdir -p '${GUEST_BUILD_ROOT}'"
 rsync -a --delete \
   -e "sshpass -p '${OSX_SSH_PASS}' ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -p ${OSX_SSH_PORT}" \
@@ -36,8 +38,9 @@ rsync -a --delete \
   "${LOCAL_APP}/" \
   "${OSX_SSH_USER}@${OSX_SSH_HOST}:${GUEST_BUILD_ROOT}/"
 
-scp_to_guest "${SCRIPT_DIR}/guest/build-groove.sh" "${GUEST_BUILD_ROOT}/build-groove.sh"
-ssh_guest "chmod +x '${GUEST_BUILD_ROOT}/build-groove.sh'"
+scp_guest_script "${SCRIPT_DIR}/guest/build-groove.sh" "${GUEST_BUILD_ROOT}/build-groove.sh"
+scp_guest_script "${SCRIPT_DIR}/guest/fix-xcode-components.sh" "${GUEST_BUILD_ROOT}/fix-xcode-components.sh"
+ssh_guest "chmod +x '${GUEST_BUILD_ROOT}/build-groove.sh' '${GUEST_BUILD_ROOT}/fix-xcode-components.sh'"
 
 echo "=== Building on macOS guest ==="
 ssh_guest "bash '${GUEST_BUILD_ROOT}/build-groove.sh' '${GUEST_BUILD_ROOT}'"

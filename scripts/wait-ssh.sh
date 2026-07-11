@@ -9,7 +9,7 @@ load_env
 attempts="${1:-720}"
 
 echo "Waiting for macOS guest SSH (up to $((attempts * 10 / 60)) minutes)..."
-echo "Tip: watch install progress with: docker logs -f docker-osx-groove"
+echo "Tip: watch install progress with: docker logs -f ${DOCKER_OSX_CONTAINER:-docker-osx-local-build-box}"
 
 if wait_for_ssh "${attempts}"; then
   echo ""

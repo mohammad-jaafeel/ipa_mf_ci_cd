@@ -22,7 +22,7 @@ Install Ubuntu from PowerShell:
   wsl --install -d Ubuntu
 
 Then reopen Ubuntu and run:
-  cd /mnt/c/dev/ipa_mf_ci_cd
+  cd /mnt/c/dev/local-build-box
   bash ./scripts/setup-host.sh
 '@
   }

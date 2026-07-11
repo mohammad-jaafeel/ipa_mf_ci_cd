@@ -21,7 +21,7 @@ IPABOX_WAIT_MINUTES="${OSX_SSH_WAIT_MINUTES:-1440}"
 
 usage() {
   cat <<'EOF'
-ipabox — local macOS VM + unsigned iOS IPA builds (WSL/Docker)
+ipabox — Local Build Box: macOS VM + unsigned iOS IPA (WSL/Docker)
 
 Usage:
   ipabox <command> [options]

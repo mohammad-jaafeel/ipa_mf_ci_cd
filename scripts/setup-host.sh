@@ -34,7 +34,7 @@ mkdir -p "${REPO_ROOT}/docker/storage" "${REPO_ROOT}/workspace" "${REPO_ROOT}/ar
 if [[ ! -f "${REPO_ROOT}/.env" ]]; then
   sed 's/\r$//' "${REPO_ROOT}/.env.example" > "${REPO_ROOT}/.env"
   # Default VM storage to WSL home (ext4), not /mnt/c.
-  storage_path="${HOME}/.local/share/ipa_mf_ci_cd/vm-storage"
+  storage_path="${HOME}/.local/share/local-build-box/vm-storage"
   if ! grep -q '^OSX_STORAGE_PATH=' "${REPO_ROOT}/.env"; then
     echo "OSX_STORAGE_PATH=${storage_path}" >> "${REPO_ROOT}/.env"
   fi

@@ -39,7 +39,7 @@ docker compose "${compose_args[@]}" up -d
 
 echo ""
 echo "Container started. macOS install can take a long time on first boot."
-echo "Monitor: docker logs -f docker-osx-groove"
+echo "Monitor: docker logs -f ${DOCKER_OSX_CONTAINER:-docker-osx-local-build-box}"
 echo "Wait for SSH: bash ./scripts/wait-ssh.sh"
 echo ""
 

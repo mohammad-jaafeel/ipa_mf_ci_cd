@@ -1,48 +1,93 @@
-# Local Headless iOS Build (Mac-Free)
+# Local Build Box
 
-Build an **unsigned** `.ipa` for your **Expo** app on Windows 11 using WSL2, Docker, and a virtualized macOS guest — no Mac hardware or paid Apple Developer account required for unsigned builds. Re-sign and sideload with tools like Sideloadly.
+**Local build box for iOS, Android, macOS, and Windows** — unsigned iteration on Windows 11 before cloud or store pipelines.
+
+Build an **unsigned** `.ipa` for your **Expo** app using WSL2, Docker, and a virtualized macOS guest — no Mac hardware or paid Apple Developer account required. Re-sign and sideload with tools like Sideloadly.
+
+> **Verified (Jul 2026):** First successful **Groove** unsigned IPA on this stack — Windows 11 + WSL2 Ubuntu + `sickcodes/docker-osx` (Sonoma) + **Xcode 16.4** + iOS **18.5** platform. Repeat builds: `./bin/ipabox box start && ./bin/ipabox box wait && ./bin/ipabox build`.
+
+> **CLI:** `ipabox` (short command). **Repo:** `local-build-box`. Upgrading from `ipa_mf_ci_cd`? Keep your existing `OSX_STORAGE_PATH` and `DOCKER_OSX_CONTAINER` in `.env` — auto-detection also works.
 
 ## Architecture
 
 ```text
 Windows 11
-  └── WSL2 (Ubuntu) — Linux filesystem on your Windows SSD (ext4.vhdx)
+  └── WSL2 (Ubuntu) — ext4 on your Windows SSD (ext4.vhdx)
         ├── Docker (sickcodes/docker-osx / QEMU + KVM)
-        │     └── macOS guest (SSH + VNC)
+        │     └── macOS Sonoma guest (SSH + VNC)
         │           └── xcodebuild + expo prebuild
-        ├── VM disk: ~/.local/share/ipa_mf_ci_cd/vm-storage/mac_hdd_ng.img
+        ├── VM disk: ~/.local/share/local-build-box/vm-storage/mac_hdd_ng.img
         ├── sync from your Expo project (GROOVY_SOURCE_PATH)
         └── artifacts/*-unsigned-*.ipa
 ```
 
 ## Prerequisites
 
-- Windows 11 with **Ubuntu WSL2** (not `docker-desktop` distro)
-- Docker Desktop with WSL integration enabled for Ubuntu
-- An **Expo** project with an iOS target (prebuild / native modules)
-- ~80 GB free space for VM disk + Xcode (grows during macOS install)
-- 16 GB RAM recommended (`OSX_RAM=4` for the guest by default)
-- Free Apple ID to download Xcode `.xip` (no paid developer account for unsigned builds)
-- **TigerVNC Viewer** (free) for one-time macOS install: [GitHub releases](https://github.com/TigerVNC/tigervnc/releases)
+| Requirement | Notes |
+|-------------|-------|
+| Windows 11 + **Ubuntu WSL2** | Not the `docker-desktop` distro |
+| Docker Desktop | WSL integration enabled for Ubuntu |
+| Expo app | With iOS target (prebuild / native modules) |
+| Disk space | ~80 GB+ for VM disk, Xcode, iOS platform downloads |
+| RAM | 16 GB host recommended; guest uses `OSX_RAM=4` by default |
+| Apple ID (free) | Download Xcode `.xip` from [developer.apple.com/download](https://developer.apple.com/download/all/) |
+| TigerVNC Viewer | [Windows download](https://github.com/TigerVNC/tigervnc/releases) for VNC setup |
 
-## Quick start (`ipabox` CLI)
+### Critical: Xcode version vs macOS in the VM
+
+The VM runs **macOS Sonoma (14)**. You must use **Xcode 16.x** (e.g. 16.4).
+
+| Xcode | Works in this VM? |
+|-------|-------------------|
+| **Xcode 16.1–16.4** | Yes — use this |
+| **Xcode 26.x** | No — requires macOS 26; GUI shows “can't use this version with this version of macOS” |
+
+Expo SDK 54 needs Xcode **16.1+** minimum. Xcode 16.4 on Sonoma is the right choice.
+
+---
+
+## Phases at a glance
+
+| Phase | One-time? | Command / action |
+|-------|-----------|------------------|
+| Host setup (Docker, KVM, WSL) | Once | `setup-host.sh`, `.wslconfig` |
+| macOS install via VNC | Once | `./bin/ipabox box install` |
+| SSH + passwordless sudo | Once | Remote Login + sudoers (below) |
+| Xcode + toolchain | Once | `./bin/ipabox provision` |
+| iOS platform download | Once | `xcodebuild -downloadPlatform` or Xcode GUI |
+| **Build IPA** | Every release | `./bin/ipabox build` |
+
+After a **PC reboot**, start the VM before building:
 
 ```bash
-cd /mnt/c/dev/ipa_mf_ci_cd
-
-./bin/ipabox doctor          # check Docker, KVM, deps
-./bin/ipabox box start       # start macOS VM
-# → complete one-time macOS install via VNC (see below)
-./bin/ipabox box wait        # wait for SSH
-./bin/ipabox provision       # install Xcode (needs XCODE_XIP_PATH in .env)
-./bin/ipabox build --json    # build unsigned IPA
+./bin/ipabox box start
+./bin/ipabox box wait
+./bin/ipabox build
 ```
 
-From Windows PowerShell: `.\ipabox.ps1 doctor`, `.\ipabox.ps1 box start`, etc.
+---
 
-Full unattended pipeline (after macOS + Xcode are set up): `./bin/ipabox run`
+## Quick start
 
-Cursor/agents: see [`AGENTS.md`](AGENTS.md) for `--json` output and exit codes.
+```bash
+cd /mnt/c/dev/local-build-box
+
+./bin/ipabox doctor
+./bin/ipabox box start
+# → one-time macOS install via VNC (see below)
+./bin/ipabox box wait
+./bin/ipabox provision      # needs XCODE_XIP_PATH in .env
+# → one-time iOS platform install (see below)
+./bin/ipabox build --json
+```
+
+**Windows PowerShell:** `.\ipabox.ps1 <command>` (same commands).
+
+**Full pipeline** (after everything is set up): `./bin/ipabox run`
+
+**Cursor/agents:** [`AGENTS.md`](AGENTS.md) — `--json` output and exit codes.
+
+> Command is **`ipabox`**, not `ipa`. Always: `./bin/ipabox box start`
 
 ---
 
@@ -53,17 +98,13 @@ Cursor/agents: see [`AGENTS.md`](AGENTS.md) for `--json` output and exit codes.
 **PowerShell (Administrator):**
 
 ```powershell
-cd c:\dev\ipa_mf_ci_cd
+cd c:\dev\local-build-box
 .\scripts\install-docker.ps1
 ```
 
-Docker Desktop:
+Docker Desktop → **Use WSL 2 based engine** → enable **Ubuntu** under WSL Integration.
 
-1. Finish first-run setup
-2. **Settings → General → Use the WSL 2 based engine**
-3. **Settings → Resources → WSL Integration → enable Ubuntu**
-
-Optional — `%USERPROFILE%\.wslconfig`:
+Optional `%USERPROFILE%\.wslconfig`:
 
 ```ini
 [wsl2]
@@ -74,110 +115,103 @@ processors=6
 
 Then: `wsl --shutdown` and reopen Ubuntu.
 
-### 2. WSL: Ubuntu + host dependencies
-
-**Do not use the `docker-desktop:` WSL distro.** Open Ubuntu:
+### 2. WSL: Ubuntu + host tools
 
 ```powershell
 wsl -d Ubuntu
 ```
 
 ```bash
-cd /mnt/c/dev/ipa_mf_ci_cd
+cd /mnt/c/dev/local-build-box
 bash ./scripts/setup-host.sh
 ```
 
-This installs `rsync`, `sshpass`, etc., creates `.env`, and adds your user to the **`kvm`** group.
-
-**After setup-host adds you to `kvm`:**
+Adds you to the **`kvm`** group. Then:
 
 ```powershell
 wsl --shutdown
 ```
 
-Reopen Ubuntu, then verify:
+Reopen Ubuntu and verify:
 
 ```bash
 groups                    # must include kvm
-./bin/ipabox doctor       # should show KVM available
+./bin/ipabox doctor
 ```
 
-> Always use `bash ./scripts/...` or `./bin/ipabox`, never `sh`.
+> Use `bash` or `./bin/ipabox`, never `sh` (CRLF / `pipefail` issues on Windows-edited files).
 
-Optional PATH:
+Optional:
 
 ```bash
-echo 'export PATH="/mnt/c/dev/ipa_mf_ci_cd/bin:$PATH"' >> ~/.bashrc
+echo 'export PATH="/mnt/c/dev/local-build-box/bin:$PATH"' >> ~/.bashrc
 ```
 
-### 3. Configure `.env` for your app
+### 3. Configure `.env`
 
-Copy `.env.example` → `.env` and point it at **your Expo project**:
+Copy `.env.example` → `.env`.
 
 | Variable | Example | Purpose |
 |----------|---------|---------|
-| `GROOVY_SOURCE_PATH` | `/mnt/c/dev/my-app` | WSL path to your Expo app repo |
-| `GROOVY_WORKSPACE_PATH` | `workspace/my-app` | Local sync destination inside this repo |
-| `GUEST_BUILD_ROOT` | `/Users/user/builds/my-app` | Build directory on the macOS guest |
-| `OSX_STORAGE_PATH` | `~/.../vm-storage` | VM disk directory (**Linux path**, not `/mnt/c`) |
+| `GROOVY_SOURCE_PATH` | `/mnt/c/dev/my-app` | WSL path to your Expo repo |
+| `GROOVY_WORKSPACE_PATH` | `workspace/my-app` | Sync destination in this repo |
+| `GUEST_BUILD_ROOT` | `/Users/mohammadjaafeel/builds/my-app` | Build dir on Mac (**Mac username**) |
+| `OSX_SSH_USER` | `mohammadjaafeel` | **Mac** account (from `whoami` in VNC Terminal) |
+| `OSX_SSH_PASS` | `your-mac-password` | Mac login password |
+| `OSX_STORAGE_PATH` | `/home/you/.local/share/.../vm-storage` | VM disk — **Linux path**, not `/mnt/c` |
 | `OSX_RAM` | `4` | Guest RAM (GB) |
-| `OSX_CORES` | `2` | Guest CPU cores |
-| `OSX_SSH_WAIT_MINUTES` | `1440` | SSH wait timeout (24h) |
-| `XCODE_XIP_PATH` | _(empty)_ | Path to downloaded Xcode `.xip` |
+| `XCODE_XIP_PATH` | `/mnt/c/Users/you/Downloads/Xcode_16.4.xip` | **Xcode 16.x** for Sonoma |
 
-The default `.env.example` values target a sibling repo at `/mnt/c/dev/groovy` as a reference setup. Change them to match your project layout.
+**Username cheat sheet:**
 
-> **Note:** The guest build script (`scripts/guest/build-groove.sh`) is still Groove-specific (scheme name, workspace path). For another app, copy and adapt that script or adjust `build-ios-local.sh` to invoke your own guest build script. Full parametrization is planned; for now, configure paths in `.env` and tailor the guest build step.
+| Where | Example | Used for |
+|-------|---------|----------|
+| Windows login | `jman` | `C:\Users\jman\...` |
+| WSL Ubuntu | `jman` | `/home/jman/...` |
+| Mac VM | `mohammadjaafeel` | SSH, `GUEST_BUILD_ROOT`, `/Users/...` |
+
+The computer name (“Mohammad's iMac Pro”) is **not** your SSH username. On the Mac: Terminal → `whoami`.
+
+> **Other Expo apps:** `scripts/guest/build-groove.sh` is Groove-specific (scheme/workspace names). Copy and adapt it for your app, or point `build-ios-local.sh` at your own guest script.
 
 ---
 
-## One-time macOS install (VNC) — required
+## One-time: macOS install (VNC)
 
-`ipabox` boots the installer but **cannot** complete macOS setup for you. The VM disk stays ~196 KB until you install macOS manually.
-
-### Start the VM
+`ipabox` starts the installer; you finish setup in VNC. Disk stays ~196 KB until macOS is installed.
 
 ```bash
 ./bin/ipabox box start
-./bin/ipabox box status --json   # qemu_running: true, restart_count stable
+./bin/ipabox box status --json
 ```
 
-Wait **1–2 minutes** after start before connecting VNC.
+Wait 1–2 minutes, then connect VNC.
 
-### Connect VNC (free)
+### VNC connection
 
-**Port `5999` only** — do not use 5900 (QEMU uses it internally).
+| Setting | Value |
+|---------|-------|
+| Host | `127.0.0.1` |
+| Port | **`5999`** only (not 5900) |
+| Password | none |
 
-**WSL:**
+**Windows:** install [TigerVNC Viewer](https://github.com/TigerVNC/tigervnc/releases) → connect to `127.0.0.1:5999`.
 
-```bash
-sudo apt install -y tigervnc-viewer
-vncviewer -SecurityTypes None 127.0.0.1:5999
-```
+**WSL:** `sudo apt install -y tigervnc-viewer` then `vncviewer -SecurityTypes None 127.0.0.1:5999`.
 
-**Windows:** TigerVNC Viewer → `127.0.0.1:5999` — no password.
+`vncviewer` from PowerShell does not work unless installed on Windows — use TigerVNC app.
 
-If connection drops: wait 30s and retry (QEMU may still be booting).
+Print steps: `./bin/ipabox box install`
 
-Print full steps anytime: `./bin/ipabox box install`
+### Disk Utility — erase only the large disk
 
-### Disk Utility — which disk to erase
+| Disk | Size | Action |
+|------|------|--------|
+| **QEMU HARDDISK (`disk0`)** | **~275 GB**, Uninitialized | **Erase** → APFS, GUID, “Macintosh HD” |
+| `disk2` | ~400 MB | OpenCore/EFI — do not touch |
+| `disk1s1` | ~3 GB | Recovery installer — do not touch |
 
-In Disk Utility you will see **three** items. **Only erase the large one:**
-
-| Disk | Size | What it is | Action |
-|------|------|------------|--------|
-| **QEMU HARDDISK Media** (`disk0`) | **~275 GB**, Uninitialized | Persistent install target (`mac_hdd_ng.img`) | **Erase this** |
-| QEMU HARDDISK Media (`disk2`) | ~400 MB | OpenCore / EFI boot | Do not touch |
-| `disk1s1` | ~3 GB, mounted `/` | macOS Recovery installer | Do not touch |
-
-Steps:
-
-1. Select the **~275 GB** uninitialized **QEMU HARDDISK Media**
-2. **Erase** → Name: `Macintosh HD` → Format: **APFS** → Scheme: **GUID**
-3. Quit Disk Utility → **Reinstall macOS** → select the disk you erased
-4. Complete setup (Apple ID optional)
-5. Enable **Remote Login**: System Settings → General → Sharing → **Remote Login**
+Then: Reinstall macOS → complete setup → **System Settings → Sharing → Remote Login** ON (allow your user).
 
 ### Wait for SSH
 
@@ -185,60 +219,133 @@ Steps:
 ./bin/ipabox box wait
 ```
 
-Watch host disk grow (should reach **many GB** during install):
+Disk should grow to many GB: `ls -lh ~/.local/share/local-build-box/vm-storage/mac_hdd_ng.img`
+
+---
+
+## One-time: passwordless sudo (for provision)
+
+Homebrew and Xcode install need `sudo` over SSH. On the Mac (**VNC → Terminal**):
 
 ```bash
-ls -lh ~/.local/share/ipa_mf_ci_cd/vm-storage/mac_hdd_ng.img
+sudo sh -c 'echo "YOUR_MAC_USERNAME ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/ipabox && chmod 440 /etc/sudoers.d/ipabox'
+```
+
+Replace `YOUR_MAC_USERNAME` with `whoami` output. Verify:
+
+```bash
+sudo -n true && echo "sudo OK"
 ```
 
 ---
 
-## Where files live on your PC
+## One-time: Xcode + toolchain (`provision`)
 
-| What | Location |
-|------|----------|
-| VM disk (`mac_hdd_ng.img`) | WSL Linux home: `~/.local/share/ipa_mf_ci_cd/vm-storage/` |
-| Windows path | `\\wsl.localhost\Ubuntu\home\<you>\.local\share\ipa_mf_ci_cd\vm-storage\` |
-| Physical drive | Inside Ubuntu's **ext4.vhdx** on your **Windows system drive (C:)** by default |
-| App source | `GROOVY_SOURCE_PATH` in `.env` (synced each build) |
-| Build output | `artifacts/` in this repo |
-
-The **~275 GB** in Disk Utility is the **virtual** size of the QEMU disk, not a separate Windows partition.
-
-To use a different drive later (e.g. NVMe `E:`), you can change `OSX_STORAGE_PATH` in `.env` — NTFS paths (`/mnt/e/...`) are less reliable for QEMU than the default Linux path.
-
----
-
-## Provision Xcode (one-time)
-
-Download **Xcode .xip** with a free Apple ID: [developer.apple.com/download](https://developer.apple.com/download/all/)
-
-Add to `.env`:
+1. Download **Xcode 16.4** (or 16.2+) `.xip` on Windows.
+2. Set in `.env`:
 
 ```bash
-XCODE_XIP_PATH=/mnt/c/Users/you/Downloads/Xcode_16.2.xip
+XCODE_XIP_PATH=/mnt/c/Users/you/Downloads/Xcode_16.4.xip
 ```
+
+3. Run (1–3+ hours first time):
 
 ```bash
 ./bin/ipabox provision
 ```
 
----
+This copies the `.xip` to the Mac, expands it, installs Homebrew/Node/CocoaPods, and configures Xcode.
 
-## Build an IPA
+### After provision: ensure Xcode.app is active
+
+If `xcode-select` points at Command Line Tools only:
 
 ```bash
+# On Mac (VNC → Terminal)
+sudo mv ~/Downloads/Xcode.app /Applications/Xcode.app   # if not already there
+sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+xcodebuild -version    # should show Xcode 16.x
+```
+
+---
+
+## One-time: iOS platform (required for `xcodebuild`)
+
+SDK headers alone are not enough. You need the **iOS platform component** (~9 GB).
+
+### Option A — command line (SSH or VNC Terminal)
+
+**Xcode 16.x** (no `-architectureVariant`):
+
+```bash
+xcodebuild -downloadPlatform iOS -buildVersion 18.5
+```
+
+Use the version matching your SDK (`xcodebuild -showsdks | grep iphoneos`). Takes 30–60+ minutes.
+
+For long downloads over SSH, use `nohup` so a disconnect does not kill it:
+
+```bash
+nohup xcodebuild -downloadPlatform iOS -buildVersion 18.5 > ~/ios-platform-download.log 2>&1 &
+tail -f ~/ios-platform-download.log
+```
+
+### Option B — Xcode GUI (VNC)
+
+1. Open **Xcode.app** (16.4 works on Sonoma)
+2. **Xcode → Settings → Platforms** (or Components)
+3. Install **iOS 18.5** (or matching SDK)
+
+### Verify
+
+```bash
+cd ~/builds/groove   # or your GUEST_BUILD_ROOT
+xcodebuild -workspace ios/groove.xcworkspace -scheme groove -showdestinations
+```
+
+Must **not** show `iOS X.X is not installed`.
+
+---
+
+## Build an IPA (repeatable)
+
+```bash
+cd /mnt/c/dev/local-build-box
+./bin/ipabox box start    # if VM was stopped
+./bin/ipabox box wait     # if SSH not up yet
 ./bin/ipabox build --json
 ```
 
-Or from Windows: `.\ipabox.ps1 build`
+Or: `.\ipabox.ps1 build`
 
-This will:
+### What the build does
 
-1. Sync your Expo project (`GROOVY_SOURCE_PATH`) → `GROOVY_WORKSPACE_PATH` (excludes `node_modules`, `ios/`, etc.)
-2. Upload sources to the macOS guest over SSH
-3. Run `npm ci`, tests, `expo prebuild`, `pod install`, unsigned `xcodebuild`
-4. Copy the IPA to `artifacts/` with a timestamped filename
+1. Sync Expo project → `workspace/` (excludes `node_modules`, `ios/`, `.git/`, etc.)
+2. Upload to Mac guest over SSH
+3. `npm ci` → tests → `expo prebuild` → `pod install`
+4. Install iOS platform components if missing (`fix-xcode-components.sh`)
+5. Unsigned `xcodebuild` → package IPA
+6. Copy to `artifacts/*-unsigned-<timestamp>.ipa`
+
+First full compile can take **30–60+ minutes**.
+
+### Expo git warning (harmless)
+
+You may see `No git repo found` during prebuild — sync excludes `.git` on purpose. The build continues; the guest script creates an ephemeral git snapshot to silence this.
+
+---
+
+## Where files live
+
+| What | Location |
+|------|----------|
+| VM disk | `~/.local/share/local-build-box/vm-storage/mac_hdd_ng.img` (WSL ext4) |
+| Windows path to VM disk | `\\wsl.localhost\Ubuntu\home\<you>\.local\share\local-build-box\vm-storage\` |
+| App source | `GROOVY_SOURCE_PATH` (synced each build) |
+| IPA output | `artifacts/` in this repo |
+| Latest symlink | `artifacts/groove-unsigned-latest.ipa` |
+
+Keep `OSX_STORAGE_PATH` on the **Linux filesystem** (`/home/...`), not `/mnt/c/`, for QEMU stability.
 
 ---
 
@@ -246,47 +353,81 @@ This will:
 
 | Command | Description |
 |---------|-------------|
-| `ipabox doctor` | Check Docker, KVM, dependencies, disk space |
-| `ipabox box start` | Start macOS VM container |
+| `ipabox doctor` | Docker, KVM, deps, disk space |
+| `ipabox box start` | Start macOS VM |
 | `ipabox box stop` | Stop VM |
-| `ipabox box status [--json]` | Container, SSH, disk size, CPU |
-| `ipabox box wait` | Block until guest SSH is ready |
-| `ipabox box reset` | Wipe VM disk and start fresh |
-| `ipabox box install` | Print VNC install instructions |
+| `ipabox box status [--json]` | Container, SSH, disk, toolchain |
+| `ipabox box wait [--minutes N]` | Wait for SSH |
+| `ipabox box reset` | Wipe VM disk |
+| `ipabox box install` | VNC macOS install steps |
 | `ipabox box logs [-f]` | Container logs |
-| `ipabox box diagnose` | Full diagnostic dump |
-| `ipabox provision` | Install Xcode toolchain on guest |
-| `ipabox build [--json]` | Build unsigned IPA from configured app |
-| `ipabox run` | Full pipeline: start → wait → provision → build |
+| `ipabox box diagnose` | Full diagnostics |
+| `ipabox provision` | Install Xcode + toolchain on guest |
+| `ipabox build [--json]` | Build unsigned IPA |
+| `ipabox run` | start → wait → provision → build |
 
 ---
 
 ## Troubleshooting
 
-| Symptom | Action |
-|---------|--------|
-| `WARN: /dev/kvm not available` but `/dev/kvm` exists | `sudo usermod -aG kvm $USER` then `wsl --shutdown` |
-| `docker-desktop:` prompt | Wrong distro — `wsl -d Ubuntu` |
+### Host / WSL / Docker
+
+| Symptom | Fix |
+|---------|-----|
+| `docker-desktop:` prompt | `wsl -d Ubuntu` — wrong distro |
+| `WARN: /dev/kvm not available` | `sudo usermod -aG kvm $USER` → `wsl --shutdown` |
 | `illegal option -o pipefail` | Use `bash` or `./bin/ipabox`, not `sh` |
-| `OSX_STORAGE_PATH` empty / compose error | Use `./bin/ipabox` or `docker compose --env-file .env ...` |
-| Disk stuck at **196 KB** | macOS not installed yet — complete VNC install (Disk Utility → Erase → Reinstall) |
-| VNC auth failed | Use port **5999**, no password, `-SecurityTypes None` |
-| VNC connection dropped | Wait 2 min after `box start`; retry |
-| `Address already in use` on port 5900 | Do not map VNC to 5900 — we use **5999** |
-| `gtk initialization failed` | Container exited — ensure `EXTRA=-display none -vnc 0.0.0.0:99` in compose |
-| High `restart_count` | `./bin/ipabox box reset` then `box start` |
-| ALSA / audio errors in logs | Harmless — ignore for headless builds |
-| QEMU CPU ~100% | Normal during install |
-| SSH timeout | First boot takes hours; run `./bin/ipabox box wait` |
-| `docker not found` | Install Docker Desktop; enable WSL integration for Ubuntu |
-| Build fails | `./bin/ipabox box logs` — paste into Cursor; see `AGENTS.md` |
+| `error: VM not running` | `./bin/ipabox box start` then `box wait` |
+| `command not found: ipabox` | Use `./bin/ipabox`, not `ipa` |
+| Disk stuck at **196 KB** | macOS not installed — complete VNC install |
+| High `restart_count` | `OSX_RAM=4`, Linux `OSX_STORAGE_PATH`, `./bin/ipabox box reset` |
+
+### VNC
+
+| Symptom | Fix |
+|---------|-----|
+| `vncviewer` not found in PowerShell | Install TigerVNC **on Windows**, connect to `127.0.0.1:5999` |
+| VNC auth failed | Port **5999**, no password |
+| Connection drops | Wait 2 min after `box start`; retry |
+
+### SSH / Mac guest
+
+| Symptom | Fix |
+|---------|-----|
+| SSH timeout | Enable **Remote Login**; check `OSX_SSH_USER` / `OSX_SSH_PASS` (Mac credentials) |
+| `Need sudo access` during provision | Run passwordless sudo step (above) |
+| `xcode-select` → CommandLineTools | `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer` |
+| Xcode.app in `~/Downloads` only | `sudo mv ~/Downloads/Xcode.app /Applications/` |
+
+### Xcode / build
+
+| Symptom | Fix |
+|---------|-----|
+| “Can't use Xcode 26 with this macOS” | Use **Xcode 16.4** `.xip`, not 26.x |
+| `iOS X.X is not installed` | `xcodebuild -downloadPlatform iOS -buildVersion X.X` or Xcode → Platforms |
+| `invalid option -architectureVariant` | Xcode 16.x — omit that flag |
+| CocoaPods UTF-8 error | Fixed in build script (`LANG=en_US.UTF-8`) |
+| CocoaPods gem / Ruby error | Uses Homebrew CocoaPods (not system Ruby gem) |
+| `CoreSimulator` / plug-in failed | System packages install via `fix-xcode-components.sh` |
+| `Xcode not found` on build | Run `./bin/ipabox provision`; check `xcode-select -p` |
+| `Toolchain already provisioned` but Xcode missing | Re-run `provision` (detects missing `xcodebuild`) |
+
+### Paste logs into Cursor
+
+```bash
+./bin/ipabox box status --json
+./bin/ipabox box logs
+```
+
+See also [`AGENTS.md`](AGENTS.md).
 
 ---
 
 ## Legal
 
-Running macOS on non-Apple hardware violates Apple's EULA. This setup is for **private local development only**.
+Running macOS on non-Apple hardware violates Apple's EULA. For **private local development only**.
 
-## Future: signed ad-hoc builds
+## Future
 
-`config/exportOptions.plist` is a template if you later add an Apple Developer account. The current pipeline builds unsigned IPAs with signing disabled.
+- Parametrize guest build script for any Expo app (scheme/workspace from config)
+- Signed ad-hoc builds: `config/exportOptions.plist` template
