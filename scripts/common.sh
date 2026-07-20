@@ -71,8 +71,36 @@ load_env() {
     rm -f "${env_file}"
   fi
 
-  GROOVY_SOURCE_PATH="${GROOVY_SOURCE_PATH:-/mnt/c/dev/groovy}"
-  GROOVY_WORKSPACE_PATH="${GROOVY_WORKSPACE_PATH:-workspace/groovy}"
+  # APP_* preferred; GROOVY_* kept as deprecated aliases.
+  local _warn_groovy=0
+  if [[ -n "${GROOVY_SOURCE_PATH:-}" && -z "${APP_SOURCE_PATH:-}" ]]; then
+    _warn_groovy=1
+  fi
+
+  APP_SOURCE_PATH="${APP_SOURCE_PATH:-${GROOVY_SOURCE_PATH:-/mnt/c/dev/groovy}}"
+  APP_WORKSPACE_PATH="${APP_WORKSPACE_PATH:-${GROOVY_WORKSPACE_PATH:-workspace/app}}"
+  APP_SLUG="${APP_SLUG:-groove}"
+  # Always mirror so older scripts reading GROOVY_* keep working.
+  GROOVY_SOURCE_PATH="${APP_SOURCE_PATH}"
+  GROOVY_WORKSPACE_PATH="${APP_WORKSPACE_PATH}"
+
+  if [[ "${_warn_groovy}" -eq 1 && -z "${IPABOX_GROOVY_WARNED:-}" ]]; then
+    echo "warn: GROOVY_SOURCE_PATH is deprecated; prefer APP_SOURCE_PATH in .env" >&2
+    export IPABOX_GROOVY_WARNED=1
+  fi
+
+  IOS_SCHEME="${IOS_SCHEME:-${APP_SLUG}}"
+  IOS_WORKSPACE="${IOS_WORKSPACE:-ios/${IOS_SCHEME}.xcworkspace}"
+  IOS_APP_NAME="${IOS_APP_NAME:-${IOS_SCHEME}}"
+
+  ANDROID_HOME="${ANDROID_HOME:-${HOME}/.local/share/android-sdk}"
+  ANDROID_VARIANT="${ANDROID_VARIANT:-release}"
+  ANDROID_TOOLCHAIN_MARKER="${ANDROID_TOOLCHAIN_MARKER:-${HOME}/.ipabox-android-ready}"
+  ANDROID_BUILD_ROOT="${ANDROID_BUILD_ROOT:-${HOME}/.cache/local-build-box/builds/${APP_SLUG}}"
+
+  ARTIFACTS_KEEP="${ARTIFACTS_KEEP:-5}"
+  BUILD_CACHE="${BUILD_CACHE:-1}"
+
   OSX_SSH_HOST="${OSX_SSH_HOST:-127.0.0.1}"
   OSX_SSH_PORT="${OSX_SSH_PORT:-50922}"
   OSX_SSH_USER="${OSX_SSH_USER:-user}"
@@ -82,8 +110,8 @@ load_env() {
   OSX_STORAGE_PATH="$(resolve_storage_path)"
   OSX_DISK_IMAGE="${OSX_DISK_IMAGE:-${OSX_STORAGE_PATH}/mac_hdd_ng.img}"
   GUEST_HOME="/Users/${OSX_SSH_USER}"
-  GUEST_BUILD_ROOT="${GUEST_BUILD_ROOT:-${GUEST_HOME}/builds/groove}"
-  GUEST_TOOLCHAIN_MARKER="${GUEST_TOOLCHAIN_MARKER:-${GUEST_HOME}/.groove-toolchain-ready}"
+  GUEST_BUILD_ROOT="${GUEST_BUILD_ROOT:-${GUEST_HOME}/builds/${APP_SLUG}}"
+  GUEST_TOOLCHAIN_MARKER="${GUEST_TOOLCHAIN_MARKER:-${GUEST_HOME}/.ipabox-toolchain-ready}"
   DOCKER_OSX_CONTAINER="$(resolve_docker_container)"
   COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-local-build-box}"
 }

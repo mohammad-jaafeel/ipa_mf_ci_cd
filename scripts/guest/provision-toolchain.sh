@@ -204,6 +204,7 @@ export LC_ALL=en_US.UTF-8
 node --version
 pod --version
 
-mkdir -p "${HOME}/builds/groove"
+mkdir -p "${GUEST_BUILD_ROOT:-${HOME}/builds/groove}"
+touch "${HOME}/.ipabox-toolchain-ready"
 touch "${HOME}/.groove-toolchain-ready"
 echo "Toolchain ready."

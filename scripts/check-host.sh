@@ -53,3 +53,17 @@ else
 fi
 
 echo "Host check complete."
+
+# Optional Android toolchain status (informational — does not fail doctor)
+if command -v java >/dev/null 2>&1; then
+  echo "OK: java available ($(java -version 2>&1 | head -n 1))"
+else
+  echo "INFO: java not found (needed for Android). Run: ./bin/ipabox provision android"
+fi
+if [[ -n "${ANDROID_HOME:-}" && -d "${ANDROID_HOME}/platform-tools" ]]; then
+  echo "OK: Android SDK at ${ANDROID_HOME}"
+elif [[ -f "${HOME}/.ipabox-android-ready" ]]; then
+  echo "WARN: Android marker present but platform-tools missing under ANDROID_HOME=${ANDROID_HOME:-unset}"
+else
+  echo "INFO: Android SDK not provisioned yet. Run: ./bin/ipabox provision android"
+fi

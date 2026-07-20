@@ -14,6 +14,8 @@ SCRIPTS_DIR="${REPO_ROOT}/scripts"
 source "${SCRIPTS_DIR}/common.sh"
 # shellcheck source=../ipabox/lib.sh
 source "${SCRIPTS_DIR}/ipabox/lib.sh"
+# shellcheck source=../artifact-naming.sh
+source "${SCRIPTS_DIR}/artifact-naming.sh"
 
 IPABOX_JSON=0
 IPABOX_QUIET=0
@@ -21,13 +23,13 @@ IPABOX_WAIT_MINUTES="${OSX_SSH_WAIT_MINUTES:-1440}"
 
 usage() {
   cat <<'EOF'
-ipabox — Local Build Box: macOS VM + unsigned iOS IPA (WSL/Docker)
+ipabox — Local Build Box: unsigned iOS IPA + Android APK (WSL)
 
 Usage:
   ipabox <command> [options]
 
 Commands:
-  doctor                 Check host (Docker, KVM, deps, disk)
+  doctor                 Check host (Docker, KVM, deps, Android SDK, disk)
   box start              Start the macOS VM container
   box stop               Stop the VM container
   box status             Live VM status (container, SSH, disk)
@@ -36,9 +38,13 @@ Commands:
   box install            Show VNC macOS install steps (required once)
   box logs [-f]          Show container logs (add -f to follow)
   box diagnose           Full diagnostics dump
-  provision              Install Xcode toolchain on guest (needs XCODE_XIP_PATH)
-  build                  Sync Groove + build unsigned IPA
-  run                    box start → wait → provision → build
+  provision [ios|android]
+                         ios (default): Xcode toolchain on guest (needs XCODE_XIP_PATH)
+                         android: JDK 17 + Android SDK on WSL
+  build [ios|android] [--clean]
+                         ios (default): sync app + unsigned IPA on macOS VM
+                         android: sync app + release APK on WSL (no VM)
+  run                    box start → wait → provision → build ios
 
 Global options:
   --json                 Machine-readable JSON output (for Cursor/agents)
@@ -49,6 +55,9 @@ Examples:
   ./bin/ipabox doctor
   ./bin/ipabox box start
   ./bin/ipabox box status --json
+  ./bin/ipabox build ios --json
+  ./bin/ipabox provision android
+  ./bin/ipabox build android --json
   ./bin/ipabox run --json
 
 Windows:  .\ipabox.ps1 doctor
@@ -172,17 +181,14 @@ EOF
   esac
 }
 
-cmd_provision() {
-  assert_user_wsl_distro
-  load_env
-
+cmd_provision_ios() {
   if ! ipabox_ssh_ready; then
     ipabox_die 3 "Guest SSH not ready. Run: ipabox box wait"
   fi
 
   if ipabox_toolchain_ready; then
     log "Toolchain already provisioned."
-    ipabox_json_enabled && ipabox_result_json true "" "already provisioned"
+    ipabox_json_enabled && ipabox_result_json true "" "already provisioned" ios
     return
   fi
 
@@ -191,13 +197,34 @@ cmd_provision() {
   fi
 
   "${SCRIPTS_DIR}/provision-guest.sh"
-  ipabox_json_enabled && ipabox_result_json true "" "provisioned"
+  ipabox_json_enabled && ipabox_result_json true "" "provisioned" ios
 }
 
-cmd_build() {
+cmd_provision_android() {
+  "${SCRIPTS_DIR}/provision-android.sh"
+  ipabox_json_enabled && ipabox_result_json true "" "android provisioned" android
+}
+
+cmd_provision() {
   assert_user_wsl_distro
   load_env
 
+  local target="${1:-ios}"
+  case "${target}" in
+    ios|"")
+      cmd_provision_ios
+      ;;
+    android)
+      cmd_provision_android
+      ;;
+    *)
+      echo "Usage: ipabox provision [ios|android]" >&2
+      exit 1
+      ;;
+  esac
+}
+
+cmd_build_ios() {
   if ! ipabox_container_running; then
     ipabox_die 3 "VM not running. Run: ipabox box start"
   fi
@@ -215,13 +242,75 @@ cmd_build() {
   local rc=$?
   set -e
 
-  local latest="${REPO_ROOT}/artifacts/groove-unsigned-latest.ipa"
+  local latest_name latest manifest
+  latest_name="$(artifact_latest_basename ios)"
+  latest="${REPO_ROOT}/artifacts/ios/${latest_name}"
+  manifest="${latest%.ipa}.json"
   if [[ "${rc}" -eq 0 && -f "${latest}" ]]; then
-    ipabox_json_enabled && ipabox_result_json true "${latest}" "build complete"
+    if [[ -f "${manifest}" ]]; then
+      ARTIFACT_META="$(cat "${manifest}")"
+      export ARTIFACT_META
+    fi
+    ipabox_json_enabled && ipabox_result_json true "${latest}" "build complete" ios
     exit 0
   fi
 
-  ipabox_die 4 "Build failed"
+  ipabox_die 4 "Build failed" ios
+}
+
+cmd_build_android() {
+  set +e
+  "${SCRIPTS_DIR}/build-android.sh"
+  local rc=$?
+  set -e
+
+  local latest_name latest manifest
+  latest_name="$(artifact_latest_basename android)"
+  latest="${REPO_ROOT}/artifacts/android/${latest_name}"
+  manifest="${latest%.apk}.json"
+  if [[ "${rc}" -eq 0 && -f "${latest}" ]]; then
+    if [[ -f "${manifest}" ]]; then
+      ARTIFACT_META="$(cat "${manifest}")"
+      export ARTIFACT_META
+    fi
+    ipabox_json_enabled && ipabox_result_json true "${latest}" "build complete" android
+    exit 0
+  fi
+
+  ipabox_die 4 "Build failed" android
+}
+
+cmd_build() {
+  assert_user_wsl_distro
+  load_env
+
+  local platform="ios"
+  IPABOX_BUILD_CLEAN=0
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      ios|android)
+        platform="$1"
+        shift
+        ;;
+      --clean)
+        IPABOX_BUILD_CLEAN=1
+        shift
+        ;;
+      *)
+        shift
+        ;;
+    esac
+  done
+  export IPABOX_BUILD_CLEAN
+
+  case "${platform}" in
+    ios)
+      cmd_build_ios
+      ;;
+    android)
+      cmd_build_android
+      ;;
+  esac
 }
 
 cmd_run() {
@@ -233,11 +322,11 @@ cmd_run() {
 
   if ! ipabox_toolchain_ready; then
     IPABOX_JSON=0
-    cmd_provision
+    cmd_provision ios
     IPABOX_JSON="${saved_json}"
   fi
 
-  cmd_build
+  cmd_build ios
 }
 
 main() {
@@ -282,10 +371,10 @@ main() {
       cmd_box "${rest[@]}"
       ;;
     provision)
-      cmd_provision
+      cmd_provision "${rest[@]}"
       ;;
     build)
-      cmd_build
+      cmd_build "${rest[@]}"
       ;;
     run)
       cmd_run

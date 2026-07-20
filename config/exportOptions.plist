@@ -14,7 +14,7 @@
   <string>REPLACE_WITH_TEAM_ID</string>
   <key>provisioningProfiles</key>
   <dict>
-    <key>com.groove.app</key>
+    <key>com.example.app</key>
     <string>REPLACE_WITH_ADHOC_PROFILE_NAME</string>
   </dict>
 </dict>

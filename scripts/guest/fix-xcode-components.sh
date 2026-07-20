@@ -26,6 +26,8 @@ xcode_major_version() {
 
 ios_device_destination_ready() {
   local root="${BUILD_ROOT:-}"
+  local scheme="${IOS_SCHEME:-groove}"
+  local workspace="${IOS_WORKSPACE:-ios/${scheme}.xcworkspace}"
   local out
 
   if [[ -z "${root}" || ! -d "${root}/ios" ]]; then
@@ -33,7 +35,7 @@ ios_device_destination_ready() {
   fi
 
   out="$(
-    cd "${root}" && xcodebuild -workspace ios/groove.xcworkspace -scheme groove -showdestinations 2>&1 || true
+    cd "${root}" && xcodebuild -workspace "${workspace}" -scheme "${scheme}" -showdestinations 2>&1 || true
   )"
 
   if echo "${out}" | grep -q "is not installed"; then

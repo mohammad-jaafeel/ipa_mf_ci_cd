@@ -103,6 +103,7 @@ PY
 
 ipabox_doctor_json() {
   local docker_ok=false deps_ok=true free_gb=0 disk_ok=false kvm_ok=false kvm_exists=false kvm_group=false
+  local android_java=false android_sdk=false android_toolchain=false
 
   command -v docker >/dev/null && docker info >/dev/null 2>&1 && docker_ok=true
   kvm_device_exists && kvm_exists=true
@@ -114,8 +115,19 @@ ipabox_doctor_json() {
   free_gb="$(df -BG "${REPO_ROOT}" 2>/dev/null | awk 'NR==2 {gsub(/G/,"",$4); print $4}' || echo 0)"
   [[ "${free_gb}" -ge 64 ]] && disk_ok=true
 
+  if command -v java >/dev/null 2>&1 || [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
+    android_java=true
+  fi
+  if [[ -d "${ANDROID_HOME:-}/platform-tools" ]]; then
+    android_sdk=true
+  fi
+  if [[ -f "${ANDROID_TOOLCHAIN_MARKER:-${HOME}/.ipabox-android-ready}" ]]; then
+    android_toolchain=true
+  fi
+
   DOCKER_OK="${docker_ok}" KVM_OK="${kvm_ok}" KVM_EXISTS="${kvm_exists}" KVM_GROUP_NEEDED="${kvm_group}" DEPS_OK="${deps_ok}" \
   DISK_OK="${disk_ok}" FREE_GB="${free_gb}" REPO="${REPO_ROOT}" \
+  ANDROID_JAVA="${android_java}" ANDROID_SDK="${android_sdk}" ANDROID_TOOLCHAIN="${android_toolchain}" \
   python3 - <<'PY'
 import json, os
 ok = os.environ["DOCKER_OK"] == "true" and os.environ["DEPS_OK"] == "true"
@@ -130,30 +142,57 @@ print(json.dumps({
     "disk_ok": os.environ["DISK_OK"] == "true",
     "wsl": True,
     "repo": os.environ["REPO"],
+    "android": {
+        "java": os.environ["ANDROID_JAVA"] == "true",
+        "sdk": os.environ["ANDROID_SDK"] == "true",
+        "toolchain_ready": os.environ["ANDROID_TOOLCHAIN"] == "true",
+    },
 }, indent=2))
 PY
 }
 
 ipabox_result_json() {
   local ok="$1"
-  local ipa_path="${2:-}"
+  local artifact_path="${2:-}"
   local message="${3:-}"
+  local platform="${4:-ios}"
 
-  OK="${ok}" IPA_PATH="${ipa_path}" MESSAGE="${message}" python3 - <<'PY'
+  OK="${ok}" ARTIFACT_PATH="${artifact_path}" MESSAGE="${message}" PLATFORM="${platform}" \
+  ARTIFACT_META="${ARTIFACT_META:-}" \
+  python3 - <<'PY'
 import json, os
-print(json.dumps({
+
+artifact_path = os.environ.get("ARTIFACT_PATH") or None
+platform = os.environ.get("PLATFORM") or "ios"
+data = {
     "ok": os.environ["OK"] == "true",
-    "ipa_path": os.environ.get("IPA_PATH") or None,
+    "platform": platform,
+    "artifact_path": artifact_path,
     "message": os.environ.get("MESSAGE") or "",
-}, indent=2))
+}
+# iOS compat: older callers expect ipa_path
+if platform == "ios":
+    data["ipa_path"] = artifact_path
+else:
+    data["ipa_path"] = None
+
+meta_raw = os.environ.get("ARTIFACT_META") or ""
+if meta_raw.strip():
+    try:
+        data["artifact"] = json.loads(meta_raw)
+    except json.JSONDecodeError:
+        data["artifact"] = meta_raw
+
+print(json.dumps(data, indent=2))
 PY
 }
 
 ipabox_die() {
   local code="$1"
   local message="$2"
+  local platform="${3:-ios}"
   if ipabox_json_enabled; then
-    ipabox_result_json false "" "${message}"
+    ipabox_result_json false "" "${message}" "${platform}"
   else
     echo "error: ${message}" >&2
   fi

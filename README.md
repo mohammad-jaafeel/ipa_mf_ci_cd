@@ -17,9 +17,12 @@ Windows 11
         │     └── macOS Sonoma guest (SSH + VNC)
         │           └── xcodebuild + expo prebuild
         ├── VM disk: ~/.local/share/local-build-box/vm-storage/mac_hdd_ng.img
-        ├── sync from your Expo project (GROOVY_SOURCE_PATH)
-        └── artifacts/*-unsigned-*.ipa
+        ├── sync from your Expo project (APP_SOURCE_PATH)
+        └── artifacts/ios/*-unsigned-*.ipa
+            artifacts/android/*-release-*.apk
 ```
+
+Android builds run **on WSL** (JDK + Android SDK) — no macOS VM.
 
 ## Prerequisites
 
@@ -153,14 +156,19 @@ Copy `.env.example` → `.env`.
 
 | Variable | Example | Purpose |
 |----------|---------|---------|
-| `GROOVY_SOURCE_PATH` | `/mnt/c/dev/my-app` | WSL path to your Expo repo |
-| `GROOVY_WORKSPACE_PATH` | `workspace/my-app` | Sync destination in this repo |
+| `APP_SOURCE_PATH` | `/mnt/c/dev/my-app` | WSL path to your Expo repo |
+| `APP_WORKSPACE_PATH` | `workspace/app` | Sync destination in this repo |
+| `APP_SLUG` | `my-app` | Artifact prefix + default iOS scheme |
+| `IOS_SCHEME` / `IOS_WORKSPACE` / `IOS_APP_NAME` | (defaults from slug) | Xcode targets |
+| `ANDROID_HOME` | `~/.local/share/android-sdk` | Android SDK root (WSL) |
 | `GUEST_BUILD_ROOT` | `/Users/mohammadjaafeel/builds/my-app` | Build dir on Mac (**Mac username**) |
 | `OSX_SSH_USER` | `mohammadjaafeel` | **Mac** account (from `whoami` in VNC Terminal) |
 | `OSX_SSH_PASS` | `your-mac-password` | Mac login password |
 | `OSX_STORAGE_PATH` | `/home/you/.local/share/.../vm-storage` | VM disk — **Linux path**, not `/mnt/c` |
 | `OSX_RAM` | `4` | Guest RAM (GB) |
 | `XCODE_XIP_PATH` | `/mnt/c/Users/you/Downloads/Xcode_16.4.xip` | **Xcode 16.x** for Sonoma |
+
+Deprecated: `GROOVY_SOURCE_PATH` / `GROOVY_WORKSPACE_PATH` still work as aliases for `APP_*`.
 
 **Username cheat sheet:**
 
@@ -172,7 +180,7 @@ Copy `.env.example` → `.env`.
 
 The computer name (“Mohammad's iMac Pro”) is **not** your SSH username. On the Mac: Terminal → `whoami`.
 
-> **Other Expo apps:** `scripts/guest/build-groove.sh` is Groove-specific (scheme/workspace names). Copy and adapt it for your app, or point `build-ios-local.sh` at your own guest script.
+> **Other Expo apps:** set `APP_SOURCE_PATH`, `APP_SLUG`, and optionally `IOS_SCHEME` / `IOS_WORKSPACE` / `IOS_APP_NAME` in `.env`. The iOS recipe is parameterized (`recipes/expo/ios.sh`).
 
 ---
 
@@ -313,25 +321,68 @@ Must **not** show `iOS X.X is not installed`.
 cd /mnt/c/dev/local-build-box
 ./bin/ipabox box start    # if VM was stopped
 ./bin/ipabox box wait     # if SSH not up yet
-./bin/ipabox build --json
+./bin/ipabox build ios --json
 ```
 
-Or: `.\ipabox.ps1 build`
+Or: `.\ipabox.ps1 build` (defaults to iOS)
 
 ### What the build does
 
-1. Sync Expo project → `workspace/` (excludes `node_modules`, `ios/`, `.git/`, etc.)
-2. Upload to Mac guest over SSH
-3. `npm ci` → tests → `expo prebuild` → `pod install`
+1. Sync Expo project → `workspace/` (excludes `node_modules`, `ios/`, `android/`, `build/`, `.git/`, etc.)
+2. Rsync to Mac guest **without wiping** cached dirs on the VM
+3. `npm ci` → tests → `expo prebuild` → `pod install` — **skipped when fingerprints match** (see below)
 4. Install iOS platform components if missing (`fix-xcode-components.sh`)
-5. Unsigned `xcodebuild` → package IPA
-6. Copy to `artifacts/*-unsigned-<timestamp>.ipa`
+5. Unsigned `xcodebuild` → package IPA (incremental derived data in `build/`)
+6. Copy to `artifacts/ios/{slug}-<git-hash7>-<timestamp>.ipa`
+7. Refresh `{slug}-unsigned-latest.ipa` (hard link or copy — **not** a symlink)
+8. Prune older builds per `ARTIFACTS_KEEP` (default 5)
 
-First full compile can take **30–60+ minutes**.
+First full compile can take **30–60+ minutes**. **Cached rebuilds** (JS-only changes) are often **5–15 minutes**.
+
+### Build cache (default on)
+
+Guest cache lives at `~/builds/{slug}/` on the macOS VM:
+
+| Layer | Cached when | Invalidated when |
+|-------|-------------|------------------|
+| `node_modules/` | `package-lock.json` unchanged | lockfile changes, `BUILD_CACHE=0`, `--clean` |
+| `ios/` | `app.json` + lockfile + native module config unchanged | Expo config / native deps change, `--clean` |
+| `build/` (Xcode derived data) | always kept between builds | `--clean` only |
+
+Fingerprints stored in `.ipabox-cache/` on the guest.
+
+```bash
+./bin/ipabox build ios              # incremental (default)
+./bin/ipabox build ios --clean      # wipe node_modules, ios/, build/, cache — full rebuild
+```
+
+Set `BUILD_CACHE=0` in `.env` to disable caching without wiping the guest tree.
 
 ### Expo git warning (harmless)
 
 You may see `No git repo found` during prebuild — sync excludes `.git` on purpose. The build continues; the guest script creates an ephemeral git snapshot to silence this.
+
+---
+
+## Build an Android APK (WSL, no VM)
+
+```bash
+./bin/ipabox doctor --json
+./bin/ipabox provision android      # once — JDK 17 + Android SDK (~2–4 GB)
+./bin/ipabox build android --json
+adb install artifacts/android/groove-release-latest.apk
+```
+
+No macOS VM is required. Builds run on a **Linux-native** path (`~/.cache/local-build-box/builds/${APP_SLUG}`) to avoid `/mnt/c` filesystem issues, then the APK is copied to `artifacts/android/`.
+
+Enable USB debugging on the phone (or use an emulator) for `adb install`.
+
+### What the Android build does
+
+1. Sync Expo project → workspace (excludes `android/`, `node_modules`, etc.)
+2. `npm ci` → tests → `expo prebuild --platform android`
+3. `./gradlew assembleRelease` → APK
+4. Publish under `artifacts/android/{slug}-release-latest.apk`
 
 ---
 
@@ -341,9 +392,17 @@ You may see `No git repo found` during prebuild — sync excludes `.git` on purp
 |------|----------|
 | VM disk | `~/.local/share/local-build-box/vm-storage/mac_hdd_ng.img` (WSL ext4) |
 | Windows path to VM disk | `\\wsl.localhost\Ubuntu\home\<you>\.local\share\local-build-box\vm-storage\` |
-| App source | `GROOVY_SOURCE_PATH` (synced each build) |
-| IPA output | `artifacts/` in this repo |
-| Latest symlink | `artifacts/groove-unsigned-latest.ipa` |
+| App source | `APP_SOURCE_PATH` (synced each build) |
+| IPA output | `artifacts/ios/{slug}-<hash7>-<YYYYMMDD-HHMMSS>.ipa` |
+| IPA latest | `artifacts/ios/{slug}-unsigned-latest.ipa` |
+| IPA manifest | `artifacts/ios/{slug}-unsigned-latest.json` |
+| APK output | `artifacts/android/{slug}-<hash7>-<YYYYMMDD-HHMMSS>.apk` |
+| APK latest | `artifacts/android/{slug}-release-latest.apk` |
+| Retention | `ARTIFACTS_KEEP` in `.env` (default **5** per platform) |
+
+### Why did `-latest` show 0 KB in Explorer?
+
+Older builds used a **symlink** (`ln -s`). Windows Explorer on `/mnt/c/` reports WSL symlinks as **0 bytes** even though the real IPA is ~270 MB. Current builds use a **hard link** (or a full copy if hard links fail), so `-latest` shows the correct size. If you still see 0 KB, delete the `-latest` file and rebuild, or sideload the timestamped artifact from the build summary / manifest.
 
 Keep `OSX_STORAGE_PATH` on the **Linux filesystem** (`/home/...`), not `/mnt/c/`, for QEMU stability.
 
@@ -353,7 +412,7 @@ Keep `OSX_STORAGE_PATH` on the **Linux filesystem** (`/home/...`), not `/mnt/c/`
 
 | Command | Description |
 |---------|-------------|
-| `ipabox doctor` | Docker, KVM, deps, disk space |
+| `ipabox doctor` | Docker, KVM, deps, Android SDK, disk space |
 | `ipabox box start` | Start macOS VM |
 | `ipabox box stop` | Stop VM |
 | `ipabox box status [--json]` | Container, SSH, disk, toolchain |
@@ -362,9 +421,9 @@ Keep `OSX_STORAGE_PATH` on the **Linux filesystem** (`/home/...`), not `/mnt/c/`
 | `ipabox box install` | VNC macOS install steps |
 | `ipabox box logs [-f]` | Container logs |
 | `ipabox box diagnose` | Full diagnostics |
-| `ipabox provision` | Install Xcode + toolchain on guest |
-| `ipabox build [--json]` | Build unsigned IPA |
-| `ipabox run` | start → wait → provision → build |
+| `ipabox provision [ios\|android]` | iOS: Xcode on guest; android: JDK + SDK on WSL |
+| `ipabox build [ios\|android] [--clean]` | Unsigned IPA or release APK |
+| `ipabox run` | start → wait → provision → build ios |
 
 ---
 
