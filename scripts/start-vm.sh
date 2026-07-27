@@ -34,7 +34,11 @@ echo "VM disk image:   ${OSX_DISK_IMAGE:-${OSX_STORAGE_PATH}/mac_hdd_ng.img}"
 export OSX_STORAGE_PATH
 export OSX_DISK_IMAGE
 
-docker compose "${compose_args[@]}" pull
+# Avoid forced :latest pulls that re-download BaseSystem on every start.
+# Set IPABOX_PULL_OSX=1 to refresh the docker-osx image explicitly.
+if [[ "${IPABOX_PULL_OSX:-0}" == "1" ]]; then
+  docker compose "${compose_args[@]}" pull
+fi
 docker compose "${compose_args[@]}" up -d
 
 echo ""

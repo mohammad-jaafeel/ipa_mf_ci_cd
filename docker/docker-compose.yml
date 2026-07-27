@@ -1,7 +1,10 @@
 services:
   docker-osx:
-    # Tag :auto was removed from Docker Hub (2025+). Use :latest with GENERATE_UNIQUE.
-    image: sickcodes/docker-osx:latest
+    # Tag :auto / :naked were removed from Docker Hub. :latest still re-runs the
+    # "No BaseSystem.img → download Sonoma" entrypoint unless BASESYSTEM_IMAGE exists.
+    # Point BASESYSTEM_IMAGE at the already-installed disk mount so cold starts boot
+    # QEMU immediately instead of re-fetching ~750MB and looking like "SSH/Slirp dead".
+    image: ${DOCKER_OSX_IMAGE:-sickcodes/docker-osx:latest}
     container_name: ${DOCKER_OSX_CONTAINER:-docker-osx-local-build-box}
     privileged: true
     cap_add:
@@ -11,15 +14,20 @@ services:
       # VNC display :99 = port 5999 (5900 is used internally by QEMU slirp hostfwd)
       - "5999:5999"
     environment:
-      GENERATE_UNIQUE: "true"
+      # Skip installer download when mac_hdd_ng.img is already mounted at /image.
+      BASESYSTEM_IMAGE: /image
+      # Reuse serials from bind-mounted osx.env (avoid GENERATE_UNIQUE every start).
+      GENERATE_SPECIFIC: "true"
+      GENERATE_UNIQUE: "false"
+      NOPICKER: "true"
       SHORTNAME: "${OSX_SHORTNAME:-sonoma}"
       MASTER_PLIST_URL: "${OSX_MASTER_PLIST_URL:-https://raw.githubusercontent.com/sickcodes/osx-serial-generator/master/config-custom-sonoma.plist}"
       RAM: "${OSX_RAM:-4}"
       CORES: "${OSX_CORES:-2}"
       CPU: "Haswell-noTSX"
       CPUID_FLAGS: "kvm=on,vendor=GenuineIntel,+invtsc,vmware-cpuid-freq=on"
-      # Persist VM disk to the bind-mounted /image directory (default is ephemeral inside container).
       IMAGE_PATH: /image
+      ENV: /env
       # VNC on 5999 — do NOT use 5900 (conflicts with QEMU hostfwd=tcp::5900-:5900)
       EXTRA: "-display none -vnc 0.0.0.0:99"
     volumes:
