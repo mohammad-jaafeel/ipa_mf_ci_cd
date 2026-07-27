@@ -30,6 +30,10 @@ else
   exit 1
 fi
 
+# Orchestrator exports IPABOX_BUILD_CLEAN; cache helpers also set BUILD_CLEAN on source.
+# Re-assert so clean wipe does not depend only on that side effect.
+BUILD_CLEAN="${IPABOX_BUILD_CLEAN:-${BUILD_CLEAN:-0}}"
+
 if [[ -n "${JAVA_HOME:-}" ]]; then
   export PATH="${JAVA_HOME}/bin:${PATH}"
 fi
@@ -59,7 +63,7 @@ if [[ ! -d "${ANDROID_HOME}/platform-tools" ]]; then
   exit 1
 fi
 
-if [[ "${BUILD_CLEAN}" == "1" ]]; then
+if [[ "${IPABOX_BUILD_CLEAN:-${BUILD_CLEAN:-0}}" == "1" ]]; then
   cache_wipe_all
 fi
 
