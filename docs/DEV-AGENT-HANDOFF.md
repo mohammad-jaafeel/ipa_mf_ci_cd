@@ -3,7 +3,7 @@
 **Audience:** Cursor / dev agent implementing the next phase  
 **Repo:** `local-build-box` (`/mnt/c/dev/local-build-box`)  
 **Last updated:** July 2026  
-**Status:** iOS pipeline **verified** — first unsigned IPA built on Windows 11 + WSL2 + headless macOS VM
+**Status:** iOS + Android **verified** — unsigned IPA (macOS VM) and APK (WSL, no VM) for Expo SDK 54
 
 ---
 
@@ -37,18 +37,25 @@ Transform this repo from a **Groove-specific iOS IPA builder** into an **open-so
 ### Verified stack (Jul 2026)
 
 - **Host:** Windows 11, Ubuntu WSL2 (not `docker-desktop` distro)
-- **VM:** `sickcodes/docker-osx` (macOS Sonoma), QEMU + KVM
-- **Toolchain:** Xcode **16.4** (must be 16.x — **not** 26.x on Sonoma), iOS **18.5** platform
-- **App:** Groove (Expo SDK 54) — reference app, should be decoupled
-- **Output:** `artifacts/groove-unsigned-latest.ipa`
+- **iOS VM:** `sickcodes/docker-osx` (macOS Sonoma), QEMU + KVM
+- **iOS toolchain:** Xcode **16.4** (must be 16.x — **not** 26.x on Sonoma), iOS **18.5** platform
+- **Android:** WSL-native JDK 17 + Android SDK (no VM); build tree under `~/.cache/local-build-box/builds/${APP_SLUG}`
+- **App:** Groove (Expo SDK 54) — reference app; config via `APP_*` (deprecated `GROOVY_*` aliases still work)
+- **Output:** `artifacts/ios/{slug}-unsigned-latest.ipa`, `artifacts/android/{slug}-release-latest.apk`
 
 ### Repeat build flow
 
 ```bash
 cd /mnt/c/dev/local-build-box
+
+# iOS
 ./bin/ipabox box start
 ./bin/ipabox box wait
-./bin/ipabox build --json
+./bin/ipabox build ios --json
+
+# Android (no VM)
+./bin/ipabox provision android   # once
+./bin/ipabox build android --json
 ```
 
 ### One-time setup phases
@@ -59,6 +66,7 @@ cd /mnt/c/dev/local-build-box
 | macOS install (VNC) | `./bin/ipabox box install` → TigerVNC `127.0.0.1:5999` |
 | Xcode + guest toolchain | `./bin/ipabox provision` (needs `XCODE_XIP_PATH`) |
 | iOS platform component | `fix-xcode-components.sh` / `xcodebuild -downloadPlatform iOS` |
+| Android JDK + SDK | `./bin/ipabox provision android` (~2–4 GB) |
 
 See `README.md` and `AGENTS.md` for operational detail.
 
@@ -69,9 +77,10 @@ Windows 11
   └── WSL2 (Ubuntu)
         ├── Docker (sickcodes/docker-osx)
         │     └── macOS Sonoma guest (SSH :50922, VNC :5999)
-        │           └── xcodebuild + expo prebuild + CocoaPods
-        ├── sync from GROOVY_SOURCE_PATH
-        └── artifacts/*.ipa
+        │           └── recipes/expo/ios.sh → xcodebuild → artifacts/ios/
+        ├── Android (no VM): recipes/expo/android.sh → gradlew → artifacts/android/
+        ├── sync from APP_SOURCE_PATH (GROOVY_* aliases OK)
+        └── artifacts/{ios,android}/
 ```
 
 ---
@@ -131,8 +140,8 @@ Do **not** build one monolithic build script. Use three layers:
 | Target | Runtime | Toolchain | Output | Feasibility | Notes |
 |--------|---------|-----------|--------|-------------|-------|
 | **iOS** | macOS VM | Xcode, CocoaPods, Expo prebuild | `.ipa` | **Done** | Core value prop |
-| **Android** | WSL (no VM) | JDK 17, Android SDK, Gradle | `.apk` / `.aab` | **High** | Best next milestone |
-| **macOS desktop** | macOS VM | Same Xcode as iOS | `.app` | **Medium** | New guest recipe |
+| **Android** | WSL (no VM) | JDK 17, Android SDK, Gradle | `.apk` | **Done** | `ipabox build android` |
+| **macOS desktop** | macOS VM | Same Xcode as iOS | `.app` | **Medium** | Next milestone (M3) |
 | **Windows** | Windows host | VS Build Tools, Windows SDK, MSBuild | `.msix` / loose | **Medium** | Invoke from `ipabox.ps1`, not WSL |
 | **Web** | WSL | `expo export` | static | Easy | Optional; not core |
 
@@ -179,14 +188,14 @@ rsync app → workspace
   → scp to artifacts/
 ```
 
-### Android (target flow)
+### Android (implemented)
 
 ```text
-rsync app → workspace
+rsync app → workspace → Linux-native ANDROID_BUILD_ROOT
   → on WSL (no VM):
   → npm ci && npm test
-  → expo prebuild --platform android --clean
-  → cd android && ./gradlew assembleRelease
+  → expo prebuild --platform android
+  → cd android && ./gradlew assembleRelease (fallback: assembleDebug)
   → cp APK to artifacts/android/
 ```
 
@@ -202,24 +211,17 @@ xcodebuild -destination 'platform=macOS' ...
 
 ---
 
-## 7. Groove decoupling (required for OSS)
+## 7. Groove decoupling (M1 landed)
 
-### Current Groove coupling
+Hardcoded Groove scheme/workspace and flat `artifacts/groove-*.ipa` are gone. Canonical config is `APP_*` / `IOS_*`; `GROOVY_*` remain as deprecated aliases. Default `APP_SLUG=groove` keeps the reference app working out of the box.
 
-| Location | Groove-specific |
-|----------|-----------------|
-| `scripts/common.sh` | `GROOVY_*`, `GUEST_BUILD_ROOT=.../groove`, `.groove-toolchain-ready`, `docker-osx-groove` |
-| `scripts/sync-groovy.sh` | Name, error messages |
-| `scripts/build-ios-local.sh` | Calls sync-groovy, build-groove, groove artifact names |
-| `scripts/guest/build-groove.sh` | scheme `groove`, workspace `ios/groove.xcworkspace` |
-| `scripts/guest/fix-xcode-components.sh` | Hardcoded groove scheme/workspace |
-| `scripts/guest/provision-toolchain.sh` | `~/builds/groove`, `.groove-toolchain-ready` |
-| `docker/docker-compose.yml` | `container_name: docker-osx-groove` |
-| `.env.example` | Groove paths |
-| `config/exportOptions.plist` | `com.groove.app` |
-| `.gitignore` | `workspace/groovy/` |
-| `bin/ipabox` | Help text, `groove-unsigned-latest.ipa` |
-| `AGENTS.md`, `README.md` | Groove references |
+### Remaining soft coupling (OK)
+
+| Item | Notes |
+|------|-------|
+| Default `APP_SLUG` / paths | Still default to Groove for this repo’s reference app |
+| `scripts/sync-groovy.sh`, `guest/build-groove.sh` | Thin deprecated wrappers → `sync-app.sh` / `recipes/expo/ios.sh` |
+| Legacy container / markers | Auto-detect `docker-osx-groove`, `.groove-toolchain-ready` |
 
 ### Target env / config
 
@@ -357,38 +359,38 @@ ipabox run [--json]
 
 ## 9. Implementation milestones
 
-### M1 — Foundation + de-Groove (1–2 days) **PRIORITY**
+### M1 — Foundation + de-Groove (1–2 days) **DONE** (Jul 2026)
 
-- [ ] Rename env vars; alias deprecated `GROOVY_*`
-- [ ] `sync-app.sh` with generic messages
-- [ ] Extract `recipes/expo/ios.sh` from `build-groove.sh`; parameterize scheme/workspace/app name
-- [ ] Update `fix-xcode-components.sh` to use env vars
-- [ ] Artifact dirs: `artifacts/ios/` + generic naming
-- [ ] `docker-osx-ipabox` container name (or env-driven)
-- [ ] `.ipabox-toolchain-ready` marker
-- [ ] Fix `exportOptions.plist` → `com.example.app` placeholders
-- [ ] Update README, AGENTS.md (generic example app)
-- [ ] Add `LICENSE` (MIT recommended)
-- [ ] **Verify:** Groove still builds via deprecated env aliases
+- [x] Rename env vars; alias deprecated `GROOVY_*`
+- [x] `sync-app.sh` with generic messages
+- [x] Extract `recipes/expo/ios.sh` from `build-groove.sh`; parameterize scheme/workspace/app name
+- [x] Update `fix-xcode-components.sh` to use env vars
+- [x] Artifact dirs: `artifacts/ios/` + generic naming
+- [x] Env-driven container name (`docker-osx-local-build-box` + legacy auto-detect)
+- [x] `.ipabox-toolchain-ready` marker (legacy `.groove-toolchain-ready` still accepted)
+- [x] Fix `exportOptions.plist` → `com.example.app` placeholders
+- [x] Update README, AGENTS.md
+- [x] `LICENSE` present (MIT)
+- [x] **Verify:** Groove still builds via deprecated env aliases / `APP_*`
 
-**Acceptance:** `./bin/ipabox build ios` produces IPA for Groove AND a second test Expo app with only `.env` changes.
-
----
-
-### M2 — Android on WSL (1 day)
-
-- [ ] `scripts/provision-android.sh` — JDK 17, Android cmdline-tools, sdkmanager, licenses
-- [ ] `recipes/expo/android.sh` — prebuild + gradle
-- [ ] `scripts/host/build-android.sh` — sync, run recipe, copy artifact
-- [ ] `ipabox provision android` + `ipabox build android`
-- [ ] `ipabox doctor` checks `JAVA_HOME`, `ANDROID_HOME`
-- [ ] Document unsigned APK install: `adb install`
-
-**Acceptance:** `./bin/ipabox build android` with **no VM running** produces installable APK.
+**Acceptance:** `./bin/ipabox build ios` produces IPA; second Expo app via `.env` only (`APP_SOURCE_PATH` + `APP_SLUG`).
 
 ---
 
-### M3 — macOS desktop on VM (~0.5 day)
+### M2 — Android on WSL (1 day) **DONE** (Jul 2026)
+
+- [x] `scripts/provision-android.sh` — JDK 17 (user-local Temurin), cmdline-tools, sdkmanager, licenses, nvm Node 20
+- [x] `recipes/expo/android.sh` — prebuild + gradle
+- [x] `scripts/build-android.sh` — sync, Linux-native build root, recipe, copy artifact
+- [x] `ipabox provision android` + `ipabox build android`
+- [x] `ipabox doctor` checks Java / `ANDROID_HOME` / toolchain marker
+- [x] Document unsigned APK install: `adb install`
+
+**Acceptance met:** `./bin/ipabox build android` with **no VM running** produces installable APK under `artifacts/android/`.
+
+---
+
+### M3 — macOS desktop on VM (~0.5 day) **NEXT**
 
 - [ ] `recipes/expo/macos.sh`
 - [ ] `ipabox build macos`
@@ -467,28 +469,39 @@ ipabox run [--json]
 ./bin/ipabox build ios --json
 ```
 
-### Android build (after M2)
+### Android build
 
 ```bash
 ./bin/ipabox doctor --json
+./bin/ipabox provision android      # once
 ./bin/ipabox build android --json   # no VM needed
+adb install artifacts/android/{slug}-release-latest.apk
 ```
 
 ### On failure
 
 ```bash
+# iOS / VM
 ./bin/ipabox box logs
 ./bin/ipabox box diagnose
+
+# Android: re-run doctor; check ANDROID_HOME and ~/.ipabox-android-ready
+./bin/ipabox doctor --json
 ```
 
 ### Key files for agents
 
 | File | Purpose |
 |------|---------|
-| `bin/ipabox` | CLI entry |
-| `scripts/common.sh` | Env loading, SSH helpers |
-| `scripts/ipabox/lib.sh` | JSON status/doctor |
-| `scripts/build-ios-local.sh` | iOS orchestrator (refactor to call recipes) |
+| `bin/ipabox` | CLI entry (`build ios\|android`, `provision [android]`) |
+| `scripts/common.sh` | Env loading (`APP_*`), SSH helpers |
+| `scripts/ipabox/lib.sh` | JSON status/doctor (incl. `android.*`) |
+| `scripts/sync-app.sh` | Sync Expo source → workspace |
+| `scripts/build-ios-local.sh` | iOS orchestrator |
+| `scripts/build-android.sh` | Android orchestrator (WSL) |
+| `scripts/provision-android.sh` | JDK + Android SDK + Node |
+| `recipes/expo/ios.sh` | Guest iOS recipe |
+| `recipes/expo/android.sh` | WSL Android recipe |
 | `scripts/guest/fix-xcode-components.sh` | iOS platform download |
 | `docker/docker-compose.yml` | VM container |
 | `.env.example` | User config template |
@@ -514,26 +527,27 @@ When using `expo prebuild --clean`, exclude committed native dirs from sync:
 
 - `node_modules/`, `ios/`, `android/`, `.expo/`, `.git/`
 
-### Guest build script learnings (already in build-groove.sh)
+### Guest / recipe learnings
 
 - Set `LANG/LC_ALL=en_US.UTF-8` for CocoaPods over SSH
 - Ephemeral `git init` if sync excludes `.git` (silences Expo warning)
 - Run `fix-xcode-components.sh` before `xcodebuild`
+- Android: build on Linux-native `ANDROID_BUILD_ROOT` (not `/mnt/c`) to avoid WSL path / hardlink bugs
+- Android: bump third-party modules stuck on Kotlin JVM 11 → 17 when needed
 
 ---
 
-## 15. Suggested first PR for dev agent
+## 15. Suggested next PR for dev agent
 
-**Title:** M1 — De-Groove + parameterized Expo iOS recipe + artifact layout
+**Title:** M3 — Expo macOS desktop recipe on shared VM
 
 **Scope:**
 
-1. Implement M1 checklist (Section 9).
-2. Do **not** break existing Groove `.env` (use aliases).
-3. Do **not** start Android until iOS refactor is verified.
-4. Update `AGENTS.md` to reference this document.
+1. Implement M3 checklist (Section 9).
+2. Keep iOS + Android paths working; reuse guest toolchain.
+3. Update `AGENTS.md` / `README.md` for `ipabox build macos`.
 
-**Out of PR scope:** Android, Windows, repo rename, CLI rename to `buildbox`.
+**Out of PR scope:** Windows (M4), `box.yaml`, CLI rename to `buildbox`.
 
 ---
 

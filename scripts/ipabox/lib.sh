@@ -117,6 +117,8 @@ ipabox_doctor_json() {
 
   if command -v java >/dev/null 2>&1 || [[ -n "${JAVA_HOME:-}" && -x "${JAVA_HOME}/bin/java" ]]; then
     android_java=true
+  elif [[ -x "${HOME}/.local/share/ipabox-jdk/jdk-17/bin/java" ]]; then
+    android_java=true
   fi
   if [[ -d "${ANDROID_HOME:-}/platform-tools" ]]; then
     android_sdk=true

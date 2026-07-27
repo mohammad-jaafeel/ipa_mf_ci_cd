@@ -107,6 +107,14 @@ chmod +x ./gradlew
 # Harden local builds: more heap, phone ABI only.
 PROP_FILE="gradle.properties"
 touch "${PROP_FILE}"
+# Ensure trailing newline so appends cannot glue onto the previous key (breaks Expo inline-modules JSON).
+if [[ -s "${PROP_FILE}" ]] && [[ "$(tail -c1 "${PROP_FILE}" | wc -l)" -eq 0 ]]; then
+  printf '\n' >>"${PROP_FILE}"
+fi
+# Repair a known corruption from earlier appends without a newline.
+if grep -q 'expo.inlineModules.watchedDirectories=\[\]kotlin.jvm' "${PROP_FILE}" 2>/dev/null; then
+  sed -i 's/expo.inlineModules.watchedDirectories=\[\]kotlin.jvm.target.validation.mode=warning/expo.inlineModules.watchedDirectories=[]\nkotlin.jvm.target.validation.mode=warning/' "${PROP_FILE}"
+fi
 grep -q '^kotlin.jvm.target.validation.mode=' "${PROP_FILE}" 2>/dev/null \
   || echo 'kotlin.jvm.target.validation.mode=warning' >>"${PROP_FILE}"
 grep -q '^reactNativeArchitectures=' "${PROP_FILE}" 2>/dev/null \

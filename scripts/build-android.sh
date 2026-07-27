@@ -75,7 +75,7 @@ echo "  to:   ${ANDROID_BUILD_ROOT}"
 # Preserve node_modules/, android/, .ipabox-cache/ for incremental builds
 rsync -a --delete \
   --exclude 'node_modules/' \
-  --exclude 'android/' \
+  --exclude '/android/' \
   --exclude 'build/' \
   --exclude '.ipabox-cache/' \
   --exclude '.expo/' \

@@ -29,3 +29,9 @@ Thumbs.db
 
 # Logs from platform downloads (if synced from guest)
 ios-platform-download.log
+
+# App-specific scratch helpers (Encapsulism / one-off Gradle debug) — not part of ipabox
+scripts/build-encapsulism-*.sh
+scripts/build-with-node-wrap.sh
+scripts/debug-*.sh
+.env.encapsulism.example

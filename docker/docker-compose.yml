@@ -26,5 +26,6 @@ services:
       # /image must be the qcow2 file, not a directory (docker-osx convention).
       - "${OSX_DISK_IMAGE:-${OSX_STORAGE_PATH}/mac_hdd_ng.img}:/image"
       - "${OSX_STORAGE_PATH}/osx.env:/env"
-    # Restart if QEMU exits (e.g. laptop sleep). Disk now persists on /image.
-    restart: unless-stopped
+    # Manual only — unless-stopped was resurrecting the Mac VM whenever Docker started
+    # (and eating ~4–5GB via vmmemWSL). Start with: ./bin/ipabox box start
+    restart: "no"

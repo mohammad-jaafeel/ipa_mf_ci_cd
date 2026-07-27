@@ -21,15 +21,17 @@ echo "Syncing app source"
 echo "  from: ${SRC}"
 echo "  to:   ${DEST}"
 
+# Leading slash on android/ios = transfer-root only, so local Expo modules
+# under modules/*/android are preserved for autolinking.
 rsync -a --delete \
   --exclude '.git/' \
   --exclude 'node_modules/' \
-  --exclude 'ios/' \
-  --exclude 'android/' \
+  --exclude '/ios/' \
+  --exclude '/android/' \
   --exclude '.expo/' \
   --exclude 'dist/' \
   --exclude 'build/' \
-  --exclude 'artifacts/' \
+  --exclude 'releases/' \
   --exclude 'Payload/' \
   --exclude '*.ipa' \
   --exclude '*.apk' \
